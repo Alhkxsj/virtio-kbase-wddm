@@ -88,7 +88,7 @@ static bool Resource(VkbDevice*d,u32 op,u32 id){
 static bool Unbind(VkbAlloc*al){
  auto d=al->ownerDev;
  bool ok=true;
- if(d->ctxReady&&d->ctxId==al->ownerCtx){
+ if(d&&d->a&&d->a->online&&!d->a->fault&&d->ctxReady&&d->ctxId==al->ownerCtx){
   if(al->resId){
    if(al->kind==VKB_ALLOC_ARENA_BO)ok=Resource(d,0x209,al->resId);
    ok=Resource(d,0x102,al->resId)&&ok;
@@ -137,11 +137,14 @@ NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
  if(!al||al->kind!=VKB_ALLOC_ARENA_BO)return STATUS_SUCCESS;
  if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
  DeviceLock guard(a);
- if(!n.Resident)return Unbind(al)?STATUS_SUCCESS:STATUS_IO_DEVICE_ERROR;
+ if(!n.Resident){
+  Unbind(al);
+  return STATUS_SUCCESS;
+ }
  u64 off=n.PhysicalAddress.SegmentOffset;
  if(n.PhysicalAddress.SegmentId!=2||off%PAGE_SIZE||off>ArenaBytes(a)||al->size>ArenaBytes(a)-off)return STATUS_INVALID_PARAMETER;
  if(al->resId&&al->arenaOff==off+kArenaBase)return STATUS_SUCCESS;
- if(al->resId&&!Unbind(al))return STATUS_IO_DEVICE_ERROR;
+ if(al->resId)Unbind(al);
  return Bind(al,kArenaBase+off)?STATUS_SUCCESS:STATUS_INSUFFICIENT_RESOURCES;
 }
 static void FreeAlloc(Adapter*a,VkbAlloc*al){

@@ -78,12 +78,18 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
  *(USHORT*)(p+4100+2*(q.avail%q.n))=0;
  KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
  Write16(a->notify+q.notify,0);
- LARGE_INTEGER delay;delay.QuadPart=-10000;
+ LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
  for(int i=0;i<2000;i++){
   if(!a->online)Drain(a,q);
-  if(KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay)==STATUS_SUCCESS){
+  auto st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay);
+  if(st!=STATUS_SUCCESS){
+   Drain(a,q);
+   st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&zero);
+  }
+  if(st==STATUS_SUCCESS){
    auto rsp=(Header*)(p+16384);
-   return !a->fault&&q.length>=24&&rsp->type==expect&&rsp->fence==h->fence&&VkbRetirePrefix(a,h->fence);
+   if(a->fault||q.length<24||rsp->fence!=h->fence||!VkbRetirePrefix(a,h->fence))return false;
+   return rsp->type==expect;
   }
  }
  InterlockedExchange(&a->fault,1);return false;
@@ -98,10 +104,15 @@ bool TransferCursor(Adapter*a,void* req,ULONG bytes){
  *(USHORT*)(p+4100+2*(q.avail%q.n))=0;
  KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
  Write16(a->notify+q.notify,1);
- LARGE_INTEGER delay;delay.QuadPart=-10000;
+ LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
  for(int i=0;i<2000;i++){
   if(!a->online)Drain(a,q);
-  if(KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay)==STATUS_SUCCESS){
+  auto st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay);
+  if(st!=STATUS_SUCCESS){
+   Drain(a,q);
+   st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&zero);
+  }
+  if(st==STATUS_SUCCESS){
    return !a->fault;
   }
  }
