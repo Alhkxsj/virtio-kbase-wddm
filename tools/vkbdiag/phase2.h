@@ -64,10 +64,11 @@ struct Resource {
   v.boSize=65536;v.boFlags=kind==1?VKB_BO_CPU_VISIBLE|VKB_BO_CACHEABLE:VKB_BO_SCANOUT;
   D3DDDI_ALLOCATIONINFO2 i{};i.pPrivateDriverData=&v;i.PrivateDriverDataSize=sizeof v;
   D3DKMT_CREATEALLOCATION c{};c.hDevice=dev.id;c.NumAllocations=1;c.pAllocationInfo2=&i;
+  c.Flags.CreateResource=1;
   if(kind==VKB_ALLOC_SHARED_DMAHEAP){
-   c.Flags.CreateResource=1;c.Flags.CreateShared=1;c.Flags.NtSecuritySharing=1;
+   c.Flags.CreateShared=1;c.Flags.NtSecuritySharing=1;
   }
-  Check(D3DKMTCreateAllocation2(&c),"create-allocation");
+  Check(D3DKMTCreateAllocation2(&c),kind==1?"create-arena":"create-shared");
   resource=c.hResource;alloc=i.hAllocation;
  }
  VkbBoQueryPkt Query(u32 kind){
