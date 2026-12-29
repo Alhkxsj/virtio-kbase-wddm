@@ -57,7 +57,7 @@ struct Channel {
   ++target;return true;
  }
  bool flush(){
-  VkbShmemPollPkt p{};p.waitSlot=VKB_POLL_SNAPSHOT;
+  VkbShmemPollPkt p{};p.waitSlot=static_cast<u32>(VKB_POLL_SNAPSHOT);
   if(!queue||!call(VKB_ESC_SHMEM_POLL,p)||p.status)return false;
   if(p.queueSeqno[queue-1]>=target)return true;
   Progress r{};
