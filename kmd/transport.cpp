@@ -54,7 +54,7 @@ void Shutdown(Adapter*a){
  KeFlushQueuedDpcs();
  for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
  for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}
- a->common=nullptr;a->context=a->blob=false;a->activePrimary=nullptr;InterlockedExchangePointer(&a->pendingFlip,nullptr);a->flipPending=0;
+ a->common=nullptr;a->context=a->blob=false;SetActivePrimary(a,nullptr);InterlockedExchangePointer(&a->pendingFlip,nullptr);a->flipPending=0;
 }
 void Drain(Adapter*a,Queue&q){
  if(!q.data||InterlockedCompareExchange(&q.active,2,1)!=1)return;
@@ -68,8 +68,23 @@ void Drain(Adapter*a,Queue&q){
  InterlockedExchange(&q.active,0);
  KeSetEvent(&q.done,0,FALSE);
 }
+// Interrupt time is in 100 ns units. A 1 ms wait can take a full timer tick.
+static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout){
+ const u64 deadline=KeQueryInterruptTime()+timeout;
+ LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
+ do{
+  if(!a->online)Drain(a,q);
+  auto st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay);
+  if(st!=STATUS_SUCCESS){
+   Drain(a,q);
+   st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&zero);
+  }
+  if(st==STATUS_SUCCESS)return true;
+ }while(KeQueryInterruptTime()<deadline);
+ return false;
+}
 bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
- auto& q=a->q[0];if(a->fault||!q.data||bytes>4096)return false;
+ auto& q=a->q[0];if(a->fault||!q.data||!req||bytes<sizeof(Header)||bytes>4096)return false;
  auto p=q.data;auto h=(Header*)req;
  h->flags=1;h->fence=++a->issued;
  RtlCopyMemory(p+12288,req,bytes);RtlZeroMemory(p+16384,4096);
@@ -79,19 +94,10 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
  *(USHORT*)(p+4100+2*(q.avail%q.n))=0;
  KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
  Write16(a->notify+q.notify,0);
- LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
- for(int i=0;i<2000;i++){
-  if(!a->online)Drain(a,q);
-  auto st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay);
-  if(st!=STATUS_SUCCESS){
-   Drain(a,q);
-   st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&zero);
-  }
-  if(st==STATUS_SUCCESS){
-   auto rsp=(Header*)(p+16384);
-   if(a->fault||q.length<24||rsp->fence!=h->fence||!VkbRetirePrefix(a,h->fence))return false;
-   return rsp->type==expect;
-  }
+ if(WaitForCompletion(a,q,50000000ULL)){
+  auto rsp=reinterpret_cast<const Header*>(p+16384);
+  if(a->fault||q.length<sizeof(Header)||rsp->fence!=h->fence||!VkbRetirePrefix(a,h->fence))return false;
+  return rsp->type==expect;
  }
  {
   ULONG tType=h->type,tCtx=h->ctx,tAvail=q.avail,tUsed=q.used;
@@ -107,7 +113,7 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
  InterlockedExchange(&a->fault,1);return false;
 }
 bool TransferCursor(Adapter*a,void* req,ULONG bytes){
- auto& q=a->q[1];if(a->fault||!q.data||bytes>4096)return false;
+ auto& q=a->q[1];if(a->fault||!q.data||!req||bytes<sizeof(Header)||bytes>4096)return false;
  auto p=q.data;
  RtlCopyMemory(p+12288,req,bytes);
  auto d=(Desc*)p;
@@ -116,17 +122,6 @@ bool TransferCursor(Adapter*a,void* req,ULONG bytes){
  *(USHORT*)(p+4100+2*(q.avail%q.n))=0;
  KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
  Write16(a->notify+q.notify,1);
- LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
- for(int i=0;i<2000;i++){
-  if(!a->online)Drain(a,q);
-  auto st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay);
-  if(st!=STATUS_SUCCESS){
-   Drain(a,q);
-   st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&zero);
-  }
-  if(st==STATUS_SUCCESS){
-   return !a->fault;
-  }
- }
+ if(WaitForCompletion(a,q,20000000ULL))return !a->fault;
  InterlockedExchange(&a->fault,1);return false;
 }

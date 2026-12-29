@@ -129,7 +129,7 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
    if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;
    shown=true;
   }
-  a->activePrimary=al;
+  SetActivePrimary(a,al);
  }
  if(shown)NotifyVsync(a);
  return STATUS_SUCCESS;

@@ -54,16 +54,16 @@ bool CreateDmaHeapScanout(Adapter*a,VkbAlloc* al){
   BoFree(a,boId);return false;
  }
  al->hostBoId=boId;al->resId=resId;al->gpuVa=gpuVa;al->size=bytes;
- a->info.scanoutVa=gpuVa;a->info.scanoutResId=resId;
+ a->info.scanoutVa=gpuVa;WriteUInt32NoFence(&a->info.scanoutResId,resId);
  return true;
 }
 void DestroyDmaHeapScanout(Adapter*a,VkbAlloc* al){
  if(!al)return;
+ if(a->activePrimary==al){
+  if(a->online&&!a->fault)ApplyScanout(a,nullptr,false);
+  SetActivePrimary(a,nullptr);
+ }
  if(a->online&&!a->fault){
-  if(a->activePrimary==al){
-   ApplyScanout(a,nullptr,false);
-   a->activePrimary=nullptr;
-  }
   if(al->resId){
    Pair unref{{0x102,0,0,1},al->resId,0};Transfer(a,&unref,sizeof unref,0x1100);
   }
@@ -82,8 +82,7 @@ static bool ApplyScanoutRaw(Adapter*a,u32 resId,u32 w,u32 h,u32 stride,u32 fmt,b
  ss.h.type=0x10d;
  if(!visible||!resId||!w||!h){
   ss.scanout=0;ss.res=0;
-  if(!Transfer(a,&ss,sizeof ss,0x1100))return false;
-  a->info.activePrimaryResId=0;return true;
+  return Transfer(a,&ss,sizeof ss,0x1100);
  }
  ss.r={0,0,w,h};
  ss.scanout=0;ss.res=resId;
@@ -92,17 +91,17 @@ static bool ApplyScanoutRaw(Adapter*a,u32 resId,u32 w,u32 h,u32 stride,u32 fmt,b
  ss.strides[0]=stride;
  ss.offsets[0]=0;
  if(!Transfer(a,&ss,sizeof ss,0x1100))return false;
- a->info.activePrimaryResId=resId;
  return FlushScanout(a,resId,0,0,w,h);
 }
-bool ApplyScanout(Adapter*a,VkbAlloc* al,bool visible){
+bool ApplyScanout(Adapter*a,const VkbAlloc* al,bool visible){
  if(visible&&(!al||!al->resId||!al->width||!al->height))return false;
  if(!visible)return ApplyScanoutRaw(a,0,0,0,0,0,false);
  return ApplyScanoutRaw(a,al->resId,al->width,al->height,al->stride,al->format,true);
 }
 bool RunScanoutTest(Adapter*a,u32 count,u32* completed,u64* lastVa,u32* lastRes){
  if(!count||count>500||!a->online||a->fault)return false;
- VkbAlloc* saved=a->activePrimary;
+ // Test scanouts never replace the selected VidPn primary or its cached ID.
+ const VkbAlloc* saved=a->activePrimary;
  u32 done=0;u64 va=0;u32 res=0;
  bool ok=true;
  for(u32 i=0;i<count;i++){
@@ -123,7 +122,7 @@ bool RunScanoutTest(Adapter*a,u32 count,u32* completed,u64* lastVa,u32* lastRes)
   done++;
  }
  if(saved&&a->visible&&a->online&&!a->fault){
-  ApplyScanout(a,saved,true);
+  if(!ApplyScanout(a,saved,true))ok=false;
  }
  if(completed)*completed=done;
  if(lastVa)*lastVa=va;
@@ -174,7 +173,8 @@ static VOID WorkerMain(PVOID ctx){
    if(!token)continue;
    auto al=Allocation(a,token);
    if(!al||!al->primary||!al->resId||!al->dxgiFormat)continue;
-   if(!a->visible||(shown=ApplyScanout(a,al,true)))a->activePrimary=al;
+   if(a->visible)shown=ApplyScanout(a,al,true);
+   if(!a->visible||shown)SetActivePrimary(a,al);
   }
   if(shown)NotifyVsync(a);
  }

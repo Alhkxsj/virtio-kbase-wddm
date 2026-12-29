@@ -1,4 +1,5 @@
 #include "vkb.h"
+#include <ntstrsafe.h>
 static volatile LONG gDebugTrace=0;
 void InitDebugTrace(){
  ULONG val=0,def=0;
@@ -41,9 +42,7 @@ VkbDevice* DevicePin::resolve(HANDLE h){
  }
  return nullptr;
 }
-static VOID FenceDpcRoutine(PKDPC,PVOID ctx,PVOID,PVOID){
- DrainPendingFences((Adapter*)ctx);
-}
+static KDEFERRED_ROUTINE FenceDpcRoutine;
 static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  TraceReg(L"TraceStage",1);
  auto a=(Adapter*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Adapter),'abkV');
@@ -115,7 +114,7 @@ static NTSTATUS Stop(PVOID ctx){
   al->resId=al->hostBoId=0;
   al->gpuVa=al->arenaOff=0;
  }
- a->info.activePrimaryResId=a->info.scanoutResId=0;
+ WriteUInt32NoFence(&a->info.scanoutResId,0);
  a->info.scanoutVa=0;
  Shutdown(a);KeReleaseMutex(&a->lock,FALSE);return STATUS_SUCCESS;
 }
@@ -254,6 +253,7 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    return STATUS_SUCCESS;
   }
  case DXGKQAITYPE_PAGETABLELEVELDESC:
+  if(!q->pInputData)return STATUS_INVALID_PARAMETER;
   if(q->InputDataSize<sizeof(DXGK_QUERYPAGETABLELEVELDESCIN)||q->OutputDataSize<sizeof(DXGK_PAGE_TABLE_LEVEL_DESC))return STATUS_BUFFER_TOO_SMALL;
   {
    auto in=(const DXGK_QUERYPAGETABLELEVELDESCIN*)q->pInputData;
@@ -352,9 +352,46 @@ static NTSTATUS CreateCtx(HANDLE ctx,DXGKARG_CREATECONTEXT* p){
  return STATUS_SUCCESS;
 }
 static NTSTATUS DestroyCtx(HANDLE){return STATUS_SUCCESS;}
+static DXGKDDI_CALIBRATEGPUCLOCK CalibrateGpuClock;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY CalibrateGpuClock(HANDLE h,UINT32,UINT32,DXGKARG_CALIBRATEGPUCLOCK* clock){
+ if(!h||!clock)return STATUS_INVALID_PARAMETER;
+ LARGE_INTEGER freq{};
+ const auto qpc=KeQueryPerformanceCounter(&freq);
+ clock->GpuFrequency=static_cast<UINT64>(freq.QuadPart);
+ clock->GpuClockCounter=static_cast<UINT64>(qpc.QuadPart);
+ clock->CpuClockCounter=clock->GpuClockCounter;
+ return STATUS_SUCCESS;
+}
+static DXGKDDI_QUERYENGINESTATUS QueryEngineStatus;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY QueryEngineStatus(HANDLE h,DXGKARG_QUERYENGINESTATUS* p){
+ if(!h||!p)return STATUS_INVALID_PARAMETER;
+ const auto* a=static_cast<Adapter*>(h);
+ p->EngineStatus.Value=0;
+ p->EngineStatus.Responsive=(!a->fault&&a->online)?1u:0u;
+ return STATUS_SUCCESS;
+}
+static DXGKDDI_COLLECTDBGINFO CollectDbgInfo;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY CollectDbgInfo(HANDLE h,const DXGKARG_COLLECTDBGINFO* p){
+ if(!h||!p||(!p->pBuffer&&p->BufferSize))return STATUS_INVALID_PARAMETER;
+ if(!p->BufferSize)return STATUS_SUCCESS;
+ // TDR can interrupt a stalled transfer. Never wait for DeviceLock or touch an allocation.
+ const auto* a=static_cast<Adapter*>(h);
+ RtlZeroMemory(p->pBuffer,p->BufferSize);
+ const SIZE_T capacity=p->BufferSize<192?p->BufferSize:192;
+ const auto status=RtlStringCbPrintfA(static_cast<char*>(p->pBuffer),capacity,
+  "online=%ld fault=%ld subFence=%u doneFence=%u activePrimary=%u scanoutRes=%u lastBindFail=%ld",
+  ReadNoFence(&a->online),ReadNoFence(&a->fault),
+  static_cast<UINT>(ReadNoFence(&a->lastSubmittedFence)),static_cast<UINT>(ReadNoFence(&a->lastCompletedFence)),
+  ReadUInt32NoFence(&a->info.activePrimaryResId),ReadUInt32NoFence(&a->info.scanoutResId),ReadNoFence(&a->lastBindFail));
+ // ntstrsafe also terminates truncated output, including a one-byte buffer.
+ return status==STATUS_BUFFER_OVERFLOW?STATUS_SUCCESS:status;
+}
 static NTSTATUS QueryFence(HANDLE ctx,DXGKARG_QUERYCURRENTFENCE* fence){
- if(!fence)return STATUS_INVALID_PARAMETER;
- fence->CurrentFence=(UINT)InterlockedCompareExchange(&((Adapter*)ctx)->wddmFence,0,0);
+ if(!ctx||!fence)return STATUS_INVALID_PARAMETER;
+ fence->CurrentFence=(UINT)InterlockedCompareExchange(&((Adapter*)ctx)->lastCompletedFence,0,0);
  return STATUS_SUCCESS;
 }
 struct DmaNotifyCtx {
@@ -372,8 +409,7 @@ static BOOLEAN NotifyDmaRoutine(PVOID param){
  n->a->dx.DxgkCbQueueDpc(n->a->dx.DeviceHandle);
  return TRUE;
 }
-NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
- InterlockedExchange(&a->wddmFence,(LONG)fenceId);
+static NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
  DmaNotifyCtx n{a,fenceId,node,engine};
  BOOLEAN ret=FALSE;
  return a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyDmaRoutine,&n,0,&ret);
@@ -388,11 +424,16 @@ static NTSTATUS QueueWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
  }
  a->fenceQ[a->fenceTail]={fenceId,node,engine};
  a->fenceTail=next;
+ // Publish accepted submissions in queue order before the DPC can dequeue.
+ InterlockedExchange(&a->lastSubmittedFence,static_cast<LONG>(fenceId));
  KeReleaseSpinLock(&a->fenceLock,old);
  KeInsertQueueDpc(&a->fenceDpc,nullptr,nullptr);
  return STATUS_SUCCESS;
 }
-void DrainPendingFences(Adapter* a){
+_Use_decl_annotations_
+static VOID FenceDpcRoutine(PKDPC,PVOID ctx,PVOID,PVOID){
+ if(!ctx)return;
+ auto* a=static_cast<Adapter*>(ctx);
  for(;;){
   PendingFence item{};
   KIRQL old;
@@ -404,7 +445,10 @@ void DrainPendingFences(Adapter* a){
   item=a->fenceQ[a->fenceHead];
   a->fenceHead=(a->fenceHead+1)%kFenceQueueCap;
   KeReleaseSpinLock(&a->fenceLock,old);
-  if(a->online)CompleteWddmFence(a,item.fenceId,item.node,item.engine);
+  if(a->online){
+   InterlockedExchange(&a->lastCompletedFence,static_cast<LONG>(item.fenceId));
+   CompleteWddmFence(a,item.fenceId,item.node,item.engine);
+  }
  }
 }
 static NTSTATUS BuildPaging(HANDLE ctx,DXGKARG_BUILDPAGINGBUFFER* p){
@@ -413,11 +457,11 @@ static NTSTATUS BuildPaging(HANDLE ctx,DXGKARG_BUILDPAGINGBUFFER* p){
  return STATUS_SUCCESS;
 }
 static NTSTATUS SubmitCmd(HANDLE ctx,const DXGKARG_SUBMITCOMMAND* p){
- if(!p)return STATUS_INVALID_PARAMETER;
+ if(!ctx||!p)return STATUS_INVALID_PARAMETER;
  return QueueWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
 }
 static NTSTATUS SubmitCmdVirtual(HANDLE ctx,const DXGKARG_SUBMITCOMMANDVIRTUAL* p){
- if(!p)return STATUS_INVALID_PARAMETER;
+ if(!ctx||!p)return STATUS_INVALID_PARAMETER;
  return QueueWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
 }
 static VOID SetRootPt(HANDLE,const DXGKARG_SETROOTPAGETABLE*){}
@@ -440,6 +484,9 @@ void InstallAdapter(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiSubmitCommand=SubmitCmd;
  d.DxgkDdiSubmitCommandVirtual=SubmitCmdVirtual;
  d.DxgkDdiQueryCurrentFence=QueryFence;
+ d.DxgkDdiCalibrateGpuClock=CalibrateGpuClock;
+ d.DxgkDdiQueryEngineStatus=QueryEngineStatus;
+ d.DxgkDdiCollectDbgInfo=CollectDbgInfo;
  d.DxgkDdiSetRootPageTable=SetRootPt;
  d.DxgkDdiGetRootPageTableSize=GetRootPtSize;
  d.DxgkDdiResetFromTimeout=[](HANDLE h)->NTSTATUS{InterlockedExchange(&((Adapter*)h)->fault,1);return Stop(h);};

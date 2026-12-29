@@ -2,7 +2,7 @@
 // All commands share the adapter transport lock. Never stage a 4 KiB
 // request on the kernel stack, and never let users choose the context.
 static bool Command(Adapter*a,u32 id,PUCHAR base,u32& seq,const void* req,u32 bytes,u32 off,u32 len){
- if(!base||bytes<sizeof(Cmd)||bytes>kMaxRequest||(bytes&7)||(off&7)||
+ if(!base||!req||bytes<sizeof(Cmd)||bytes>kMaxRequest||(bytes&7)||(off&7)||
     off>kShmemBytes-sizeof(Shared)||len>kMaxResponse+sizeof(Reply)||
     len>kShmemBytes-sizeof(Shared)-off||(len&&len<4))return false;
  auto sh=(volatile Shared*)base;
@@ -24,11 +24,13 @@ static bool Command(Adapter*a,u32 id,PUCHAR base,u32& seq,const void* req,u32 by
  return sh->seq==seq;
 }
 bool Send(VkbDevice*d,const void* req,u32 bytes,void* out,u32 len,u32 off){
+ if(len&&!out)return false;
  if(!Command(d->a,d->ctxId,d->shmemVa,d->seq,req,bytes,off,len))return false;
  if(len)RtlCopyMemory(out,d->shmemVa+sizeof(Shared)+off,len);
  return true;
 }
 static bool Properties(Adapter*a,u32 offset,VkbDevice*d=nullptr,VkbCtxInitPkt*out=nullptr){
+ if(out&&!d)return false;
  auto base=d?d->shmemVa:a->bars[2].va;
  Props req{{1,sizeof(Props),0,0},4096,0xeb};
  constexpr u32 capacity=sizeof(Reply)+4096;
@@ -123,7 +125,7 @@ bool Nop(Adapter*a){
 void Close(Adapter*a){
  if(a->activePrimary){
   ApplyScanout(a,nullptr,false);
-  a->activePrimary=nullptr;
+  SetActivePrimary(a,nullptr);
  }
  if(a->blob){
   Pair q{{0x209,0,0,1},1,0};Transfer(a,&q,sizeof q,0x1100);

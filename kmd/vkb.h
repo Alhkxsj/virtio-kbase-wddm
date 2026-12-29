@@ -64,7 +64,7 @@ struct Adapter {
  bool context,blob,visible;
  u32 seq,dispW,dispH;
  u64 arenaGpuVa;
- volatile LONG nextResId,wddmFence;
+ volatile LONG nextResId,lastSubmittedFence,lastCompletedFence,lastBindFail;
  u64 issued,prefix;
  Packet info;
  SubmitBuffer submit;
@@ -78,6 +78,11 @@ struct Adapter {
  PendingFence fenceQ[kFenceQueueCap];
  u32 fenceHead,fenceTail;
 };
+// DeviceLock protects the pointer. TDR diagnostics read only the cached ID.
+inline void SetActivePrimary(Adapter* a,VkbAlloc* al){
+ a->activePrimary=al;
+ WriteUInt32NoFence(&a->info.activePrimaryResId,al?al->resId:0);
+}
 inline USHORT Read16(PUCHAR p){return READ_REGISTER_USHORT((PUSHORT)p);}
 inline void Write16(PUCHAR p,USHORT n){WRITE_REGISTER_USHORT((PUSHORT)p,n);}
 inline void Write32(PUCHAR p,ULONG n){WRITE_REGISTER_ULONG((PULONG)p,n);}
@@ -92,10 +97,10 @@ void Close(Adapter*);
 bool Nop(Adapter*);
 bool Probe(Adapter*);
 void Drain(Adapter*,Queue&);
-bool VkbRetirePrefix(Adapter*,u64);
+bool VkbRetirePrefix(Adapter* a,u64 n);
 bool CreateDmaHeapScanout(Adapter*,VkbAlloc*);
 void DestroyDmaHeapScanout(Adapter*,VkbAlloc*);
-bool ApplyScanout(Adapter*,VkbAlloc*,bool visible);
+bool ApplyScanout(Adapter*,const VkbAlloc*,bool visible);
 bool FlushScanout(Adapter*,u32 resId,u32 x,u32 y,u32 w,u32 h);
 bool RunScanoutTest(Adapter*,u32 count,u32* completed,u64* lastVa,u32* lastRes);
 bool RunCursorTest(Adapter*,u32 count,u32* completed);
@@ -103,8 +108,6 @@ NTSTATUS StartWorker(Adapter*);
 void StopWorker(Adapter*);
 void SignalFlip(Adapter*,HANDLE);
 void NotifyVsync(Adapter*);
-NTSTATUS CompleteWddmFence(Adapter*,u32,u32,u32);
-void DrainPendingFences(Adapter*);
 void InstallVidpn(DRIVER_INITIALIZATION_DATA&);
 void InstallAdapter(DRIVER_INITIALIZATION_DATA&);
 void InstallAlloc(DRIVER_INITIALIZATION_DATA&);

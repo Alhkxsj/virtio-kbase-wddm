@@ -89,7 +89,8 @@ static bool BindSurface(VkbAlloc* al){
  ScanoutBindRsp rsp{};
  return Send(al->ownerDev,&req,sizeof req,&rsp,sizeof rsp)&&rsp.len>=sizeof rsp&&!rsp.ret;
 }
-static void LogBindFail(u32 step,u32 ctx,u64 off,u64 sz){
+static void LogBindFail(Adapter* a,u32 step,u32 ctx,u64 off,u64 sz){
+ InterlockedExchange(&a->lastBindFail,static_cast<LONG>(step));
  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastBindFail",REG_DWORD,&step,sizeof(step));
  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastBindCtx",REG_DWORD,&ctx,sizeof(ctx));
  ULONG offLo=(ULONG)off,szLo=(ULONG)sz;
@@ -101,35 +102,35 @@ static bool Bind(VkbAlloc*al,u64 offset){
  auto a=d->a;
  bool shared=al->kind==VKB_ALLOC_SHARED_DMAHEAP;
  if(!d->ctxReady||d->ctxId!=al->ownerCtx||!a->online||a->fault){
-  LogBindFail(1,al->ownerCtx,offset,al->size);return false;
+  LogBindFail(a,1,al->ownerCtx,offset,al->size);return false;
  }
  if(shared){
   BoAllocReq req{{5,sizeof(BoAllocReq),0,0},al->size,kBoFlagScanoutDmaHeap,0};
   BoAllocRsp rsp{};
   if(!Send(d,&req,sizeof req,&rsp,sizeof rsp)||rsp.ret||!rsp.bo_id){
-   LogBindFail(2,d->ctxId,offset,al->size);return false;
+   LogBindFail(a,2,d->ctxId,offset,al->size);return false;
   }
   al->hostBoId=rsp.bo_id;
  }
  u32 res=InterlockedIncrement(&a->nextResId);
  Blob b{{0x10c,0,0,d->ctxId},res,2,shared?4u:1u,0,shared?kBlobIdDmaHeap|al->hostBoId:res,al->size};
  if(!Transfer(a,&b,sizeof b,0x1100)){
-  LogBindFail(3,d->ctxId,offset,al->size);Unbind(al);return false;
+  LogBindFail(a,3,d->ctxId,offset,al->size);Unbind(al);return false;
  }
  al->resId=res;
  Map m{{0x208,0,0,d->ctxId},res,0,offset};
  if(!shared&&!Transfer(a,&m,sizeof m,0x1106)){
-  LogBindFail(4,d->ctxId,offset,al->size);Unbind(al);return false;
+  LogBindFail(a,4,d->ctxId,offset,al->size);Unbind(al);return false;
  }
  u64 bytes=0;
  if(!ResourceVa(d,res,&al->arenaOff,&al->gpuVa,&bytes)){
-  LogBindFail(5,d->ctxId,offset,al->size);Unbind(al);return false;
+  LogBindFail(a,5,d->ctxId,offset,al->size);Unbind(al);return false;
  }
  if(bytes<al->size||!al->gpuVa||(!shared&&(al->arenaOff!=offset||al->gpuVa!=d->arenaGpuVa+offset))){
-  LogBindFail(6,d->ctxId,offset,al->size);Unbind(al);return false;
+  LogBindFail(a,6,d->ctxId,offset,al->size);Unbind(al);return false;
  }
  if(shared&&al->dxgiFormat&&!BindSurface(al)){
-  LogBindFail(7,d->ctxId,offset,al->size);Unbind(al);return false;
+  LogBindFail(a,7,d->ctxId,offset,al->size);Unbind(al);return false;
  }
  return true;
 }
@@ -180,7 +181,7 @@ NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
 static void FreeAlloc(Adapter*a,VkbAlloc*al){
  if(a->activePrimary==al){
   if(a->online&&!a->fault)ApplyScanout(a,nullptr,false);
-  a->activePrimary=nullptr;
+  SetActivePrimary(a,nullptr);
  }
  for(auto dl=a->devices.Flink;dl!=&a->devices;dl=dl->Flink){
   auto dev=CONTAINING_RECORD(dl,VkbDevice,link);
@@ -480,10 +481,8 @@ static NTSTATUS PresentDdi(HANDLE,DXGKARG_PRESENT* p){
  // Mesa flushes rendering before pfnPresentCb for both present models.
  if(!p->Flags.Flip&&!p->Flags.Blt)return STATUS_NOT_SUPPORTED;
  if(!p->pDmaBuffer||p->DmaSize<sizeof(u32))return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
- if(p->pDmaBuffer&&p->DmaSize>=sizeof(u32)){
-  *(u32*)p->pDmaBuffer=0;
-  p->pDmaBuffer=(PUCHAR)p->pDmaBuffer+sizeof(u32);
- }
+ *static_cast<u32*>(p->pDmaBuffer)=0;
+ p->pDmaBuffer=static_cast<PUCHAR>(p->pDmaBuffer)+sizeof(u32);
  return STATUS_SUCCESS;
 }
 static NTSTATUS RenderDdi(HANDLE,DXGKARG_RENDER* p){
