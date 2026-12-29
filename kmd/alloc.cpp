@@ -217,7 +217,7 @@ static VkbAlloc* Lookup(Adapter*a,D3DKMT_HANDLE h){
   auto al=CONTAINING_RECORD(l,VkbAlloc,link);
   if(al==raw&&al->magic==kAllocMagic){found=al;break;}
  }
- if(release.ReleaseHandle)a->dx.DxgkCbReleaseHandleData(&release);
+ if(release.ReleaseHandle)a->dx.DxgkCbReleaseHandleData(release);
  TraceReg(L"LookupMagic",found?found->magic:0);
  return found;
 }
