@@ -18,18 +18,29 @@ struct Access {
  ~Access(){if(res(r).mapped)unmap(h,r,0);}
  BYTE* row(UINT x,UINT y){return static_cast<BYTE*>(m.pData)+y*m.RowPitch+x*res(r).unit;}
 };
-void clear(H h,D3D10DDI_HRENDERTARGETVIEW t,FLOAT* rgba){
+void clearRects(H h,D3D10DDI_HRENDERTARGETVIEW t,const FLOAT* rgba,const D3D10_DDI_RECT* rects,UINT count){
  auto v=static_cast<View*>(t.pDrvPrivate);
- if(!v||!rgba)return dev(h).fail(E_INVALIDARG);
+ if(!v||!rgba||(count&&!rects))return dev(h).fail(E_INVALIDARG);
  R r=v->hDrvResource;auto& x=res(r);
  if(x.unit!=4||!valid(x,full(x)))return dev(h).fail(E_NOTIMPL);
  BYTE c[4]{};
  for(UINT i=0;i<4;i++)c[i]=rgba[i]>=1?255:rgba[i]>0?BYTE(rgba[i]*255+.5f):0;
- if(v->Format==DXGI_FORMAT_B8G8R8A8_UNORM)std::swap(c[0],c[2]);
+ if(v->Format==DXGI_FORMAT_B8G8R8A8_UNORM||v->Format==DXGI_FORMAT_B8G8R8X8_UNORM)std::swap(c[0],c[2]);
  Access dst(h,r,D3D10_DDI_MAP_WRITE);if(!dst.m.pData)return;
- for(UINT y=0;y<x.height;y++)for(UINT i=0;i<x.width;i++)memcpy(dst.row(i,y),c,4);
- dirty(x,full(x));
+ if(!count){
+  for(UINT y=0;y<x.height;y++)for(UINT i=0;i<x.width;i++)memcpy(dst.row(i,y),c,4);
+  dirty(x,full(x));
+  return;
+ }
+ for(UINT k=0;k<count;k++){
+  LONG l=(std::max)(LONG(0),rects[k].left),t0=(std::max)(LONG(0),rects[k].top);
+  LONG ri=(std::min)(LONG(x.width),rects[k].right),bo=(std::min)(LONG(x.height),rects[k].bottom);
+  if(l>=ri||t0>=bo)continue;
+  for(LONG y=t0;y<bo;y++)for(LONG i=l;i<ri;i++)memcpy(dst.row(UINT(i),UINT(y)),c,4);
+  dirty(x,{l,t0,0,ri,bo,1});
+ }
 }
+void clear(H h,D3D10DDI_HRENDERTARGETVIEW t,FLOAT* rgba){clearRects(h,t,rgba,nullptr,0);}
 void region(H h,R dst,UINT ds,UINT x,UINT y,UINT z,R src,UINT ss,const Box* box,UINT flags=0){
  auto& a=res(src);auto& b=res(dst);Box s=box?*box:full(a);
  if(ds||ss||z||flags||a.id==b.id||a.format!=b.format||a.unit!=b.unit||!valid(a,s)||

@@ -13,11 +13,18 @@ template<class F> void dxgi(F& f){
  f.pfnPresent=[](DXGI_DDI_ARG_PRESENT* p)->HRESULT{
   if(!p||!p->hDevice||!p->hSurfaceToPresent)return E_INVALIDARG;
   auto& d=dx(p->hDevice);
-  if(!d.present||p->SrcSubResourceIndex||p->DstSubResourceIndex||p->hDstResource)
+  if(!d.present||p->SrcSubResourceIndex||p->DstSubResourceIndex)
    return DXGI_ERROR_UNSUPPORTED;
   auto& src=surface(p->hSurfaceToPresent);
-  if(!ready(d,src)||!d.channel.flush())return E_FAIL;
-  DXGIDDICB_PRESENT a{};a.pDXGIContext=p->pDXGIContext;a.hSrcAllocation=src.id;a.hContext=d.wddmCtx;
+  if(!ready(d,src))return E_FAIL;
+  D3DKMT_HANDLE dstId=0;
+  if(p->hDstResource){
+   auto& dst=surface(p->hDstResource);
+   if(!ready(d,dst)||dst.width!=src.width||dst.height!=src.height)return DXGI_ERROR_UNSUPPORTED;
+   dstId=dst.id;
+  }
+  if(!d.channel.flush())return E_FAIL;
+  DXGIDDICB_PRESENT a{};a.pDXGIContext=p->pDXGIContext;a.hSrcAllocation=src.id;a.hDstAllocation=dstId;a.hContext=d.wddmCtx;
   HRESULT hr=d.present(d.rt,&a);if(SUCCEEDED(hr))src.dirty={};return hr;
  };
  f.pfnBlt=[](DXGI_DDI_ARG_BLT*)->HRESULT{return E_NOTIMPL;};

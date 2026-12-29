@@ -6,6 +6,7 @@
 #include "../../include/vkb_abi.h"
 #include "phase2.h"
 #include "panvk_test.h"
+#include "umd_live.h"
 #include "../../tests/umd_smoke.h"
 static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
  char* end=nullptr;
@@ -23,9 +24,10 @@ int main(int argc,char** argv){
  }
  Packet p{};p.h.size=sizeof p;p.h.major=1;
  bool child=(argc==4||(argc==5&&!strcmp(argv[4],"surface")))&&!strcmp(argv[1],"--phase2-child");
+ bool umdLive=argc==2&&!strcmp(argv[1],"--umd11-live");
  bool image=argc==2&&!strcmp(argv[1],"--surface-test");
  bool phaseTest=image||(argc==2&&!strcmp(argv[1],"--phase2-test"));
- if(child||phaseTest||(argc==2&&!strcmp(argv[1],"--info")))p.h.op=VKB_ESC_QUERY_INFO;
+ if(child||umdLive||phaseTest||(argc==2&&!strcmp(argv[1],"--info")))p.h.op=VKB_ESC_QUERY_INFO;
  else if(argc==2&&!strcmp(argv[1],"--arena-probe"))p.h.op=VKB_ESC_PROBE_ARENA;
  else if(argc==3&&!strcmp(argv[1],"--nop-bench")){
   if(!ParseCount(argv[2],100000,&p.count))return 2;
@@ -56,6 +58,7 @@ int main(int argc,char** argv){
   e.pPrivateDriverData=&p;e.PrivateDriverDataSize=sizeof p;
   if(rc==5&&D3DKMTQueryAdapterInfo(&q)>=0&&D3DKMTEscape(&e)>=0&&p.capset==6){
    if(child)rc=phase2::Child(a.hAdapter,argv[2],argv[3],argc==5);
+   else if(umdLive)rc=umd_live::Run(a.hAdapter);
    else if(phaseTest)rc=phase2::Run(a.hAdapter,image);else{
    printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%llu,%llu,%llu],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%llx\"}\n",
     a.AdapterLuid.HighPart,a.AdapterLuid.LowPart,

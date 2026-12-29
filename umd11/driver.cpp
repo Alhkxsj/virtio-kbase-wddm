@@ -165,6 +165,18 @@ template<class F> void bind(F& f){
    if(a.width!=b.width||a.height!=b.height||a.format!=b.format||a.pitch!=b.pitch)return;
    *supported=(ready(dev(h),a)&&ready(dev(h),b))?TRUE:FALSE;
   };
+  f.pfnClearView=[](H h,D3D11DDI_HANDLETYPE type,VOID* view,const FLOAT color[4],const D3D10_DDI_RECT* rects,UINT count){
+   if(type!=D3D10DDI_HT_RENDERTARGETVIEW||!view){dev(h).fail(E_NOTIMPL);return;}
+   clearRects(h,D3D10DDI_HRENDERTARGETVIEW{view},color,rects,count);
+  };
+  f.pfnDiscard=[](H h,D3D11DDI_HANDLETYPE type,VOID* obj,const D3D10_DDI_RECT*,UINT){
+   if(!obj){dev(h).fail(E_INVALIDARG);return;}
+   if(type==D3D10DDI_HT_RESOURCE)static_cast<Resource*>(obj)->dirty={};
+   else if(type==D3D10DDI_HT_RENDERTARGETVIEW){
+    auto* v=static_cast<View*>(obj);
+    if(v->hDrvResource.pDrvPrivate)res(v->hDrvResource).dirty={};
+   }
+  };
  }
  f.pfnRelocateDeviceFuncs=[](H,F* table){bind(*table);};
  f.pfnDestroyDevice=[](H h){

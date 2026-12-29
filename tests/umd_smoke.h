@@ -24,7 +24,7 @@ inline bool test(HMODULE dll){
  D3DDDI_DEVICECALLBACKS cb{};
  struct Mock {
   bool group,queue,bo,stale;
-  UINT presents,lastSrc;HANDLE handles[6];
+  UINT presents,lastSrc,lastDst;HANDLE handles[6];
   UINT allocated,locked,polls;
   HANDLE ctx;
   BYTE pixels[2][4096];
@@ -101,8 +101,8 @@ inline bool test(HMODULE dll){
  };
  DXGI_DDI_BASE_CALLBACKS callbacks{};
  callbacks.pfnPresentCb=[](HANDLE,DXGIDDICB_PRESENT* p)->HRESULT{
-  if(p->hDstAllocation||mck.polls<2||p->pDXGIContext!=&mck||p->hContext!=mck.ctx)return E_FAIL;
-  ++mck.presents;mck.lastSrc=p->hSrcAllocation;return S_OK;
+  if(mck.polls<2||p->pDXGIContext!=&mck||p->hContext!=mck.ctx)return E_FAIL;
+  ++mck.presents;mck.lastSrc=p->hSrcAllocation;mck.lastDst=p->hDstAllocation;return S_OK;
  };
  D3D11DDI_CORELAYER_DEVICECALLBACKS core{};
  core.pfnSetErrorCb=[](D3D10DDI_HRTCORELAYER h,HRESULT){*static_cast<bool*>(h.handle)=false;};
@@ -179,16 +179,27 @@ inline bool test(HMODULE dll){
     shown=shown&&directFlip==TRUE;
     t.pfnCheckDirectFlipSupport(h,scan,r,0,&directFlip);
     shown=shown&&directFlip==FALSE;
+    FLOAT green[4]={0,1,0,1};
+    D3D10_DDI_RECT rect{0,0,4,4};
+    t.pfnClearView(h,D3D10DDI_HT_RENDERTARGETVIEW,rt.pDrvPrivate,green,&rect,1);
+    t.pfnResourceMap(h,r,0,D3D10_DDI_MAP_READ,0,&mapped);
+    pixels=pixels&&mapped.pData&&!memcmp(static_cast<BYTE*>(mapped.pData),"\0\xff\0\xff",4)&&
+           !memcmp(static_cast<BYTE*>(mapped.pData)+16,"\0\0\xff\xff",4);
+    t.pfnResourceUnmap(h,r,0);
+    t.pfnDiscard(h,D3D10DDI_HT_RESOURCE,r.pDrvPrivate,nullptr,0);
    }
    UINT fmtCaps=0;
    t.pfnCheckFormatSupport(h,DXGI_FORMAT_B8G8R8X8_UNORM,&fmtCaps);
    shown=shown&&((fmtCaps&(D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET|D3D10_DDI_FORMAT_SUPPORT_BLENDABLE))==
                  (D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET|D3D10_DDI_FORMAT_SUPPORT_BLENDABLE));
-   shown=shown&&SUCCEEDED(dx.pfnPresent(&present))&&mck.lastSrc==5;
+   shown=shown&&SUCCEEDED(dx.pfnPresent(&present))&&mck.lastSrc==5&&!mck.lastDst;
+   present.hDstResource=UINT_PTR(flip.pDrvPrivate);
+   shown=shown&&SUCCEEDED(dx.pfnPresent(&present))&&mck.lastSrc==5&&mck.lastDst==3;
+   present.hDstResource=0;
    mck.stale=true;
    shown=shown&&FAILED(dx.pfnPresent(&present));
    mck.stale=false;present.hSurfaceToPresent=UINT_PTR(r.pDrvPrivate);
-   shown=shown&&FAILED(dx.pfnPresent(&present))&&mck.presents==3;
+   shown=shown&&FAILED(dx.pfnPresent(&present))&&mck.presents==4;
    t.pfnDestroyResource(h,opened);t.pfnDestroyResource(h,flip);
    t.pfnDestroyRenderTargetView(h,rt);
    t.pfnDestroyResource(h,scan);t.pfnDestroyResource(h,dst);t.pfnDestroyResource(h,r);t.pfnDestroyDevice(h);
