@@ -15,7 +15,11 @@ PnpLockdown=1
 
 [Install.NT]
 CopyFiles=DriverFiles
+AddReg=DriverSettings
 FeatureScore=F8
+
+[DriverSettings]
+HKR,,UserModeDriverName,0x00010000,"<>","<>","<>","<>"
 
 [Install.NT.Services]
 AddService=vkbase,0x2,Service
@@ -24,6 +28,8 @@ AddService=vkbase,0x2,Service
 AddReg=Msi
 
 [Msi]
+HKR,"Interrupt Management",,0x00000010
+HKR,"Interrupt Management\MessageSignaledInterruptProperties",,0x00000010
 HKR,"Interrupt Management\MessageSignaledInterruptProperties",MSISupported,0x10001,1
 HKR,"Interrupt Management\MessageSignaledInterruptProperties",MessageNumberLimit,0x10001,1
 
