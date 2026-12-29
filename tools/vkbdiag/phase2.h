@@ -128,6 +128,7 @@ static void Share(Device&a,bool image=false){
  SharedHandle h;
  OBJECT_ATTRIBUTES oa{};oa.Length=sizeof oa;
  Check(D3DKMTShareObjects(1,&r.resource,&oa,GENERIC_ALL,&h.nt),"share");
+ if(!h.nt)throw Failure{"share",-1};
  auto qa=r.Query(2);
  if(image)r.CheckSurface(qa);
  wchar_t path[MAX_PATH]{},cmd[128]{};
@@ -137,16 +138,22 @@ static void Share(Device&a,bool image=false){
  Require(SetHandleInformation(h.nt,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)!=0,"inherit");
  STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof si;
  SIZE_T bytes=0;InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+ if(!bytes)throw Failure{"attributes",-1};
  std::vector<unsigned char> buf(bytes);
  si.lpAttributeList=(LPPROC_THREAD_ATTRIBUTE_LIST)buf.data();
- Require(InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&bytes)!=0,"attributes");
+ if(!si.lpAttributeList||!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&bytes))
+  throw Failure{"attributes",-1};
  PROCESS_INFORMATION pi{};
  BOOL ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
   &h.nt,sizeof h.nt,nullptr,nullptr)&&CreateProcessW(path,cmd,nullptr,nullptr,TRUE,
   EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&si.StartupInfo,&pi);
  DeleteProcThreadAttributeList(si.lpAttributeList);
  SetHandleInformation(h.nt,HANDLE_FLAG_INHERIT,0);
- Require(ok!=0,"child-start");
+ if(!ok||!pi.hThread||!pi.hProcess){
+  if(pi.hThread)CloseHandle(pi.hThread);
+  if(pi.hProcess)CloseHandle(pi.hProcess);
+  throw Failure{"child-start",-1};
+ }
  CloseHandle(pi.hThread);
  DWORD code=0;
  if(WaitForSingleObject(pi.hProcess,30000)==WAIT_OBJECT_0)GetExitCodeProcess(pi.hProcess,&code);
