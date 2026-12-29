@@ -6,8 +6,8 @@ jobs:
   linux-abi-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           repository: Alhkxsj/virtio-kbase
           ref: 143420888e49f98ba8b0ed1977c48466ccc2b8f8
@@ -16,9 +16,9 @@ jobs:
   build-wddm-arm64:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: pwsh ./ci/build.ps1 -Arch ARM64 -Config Release -TestSign
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vkbase-wddm-arm64-release
           path: dist/*.zip
@@ -27,7 +27,7 @@ jobs:
     needs: build-wddm-arm64
     runs-on: windows-11-arm
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vkbase-wddm-arm64-release
       - shell: pwsh
