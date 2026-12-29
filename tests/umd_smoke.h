@@ -26,6 +26,7 @@ inline bool test(HMODULE dll){
   bool group,queue,bo,stale;
   UINT presents,lastSrc;HANDLE handles[6];
   UINT allocated,locked,polls;
+  HANDLE ctx;
   BYTE pixels[2][4096];
  };
  static Mock mck{};
@@ -89,9 +90,18 @@ inline bool test(HMODULE dll){
   if(!mck.locked)return E_FAIL;
   --mck.locked;return S_OK;
  };
+ cb.pfnCreateContextCb=[](HANDLE,D3DDDICB_CREATECONTEXT* p)->HRESULT{
+  if(mck.ctx||p->NodeOrdinal||p->EngineAffinity!=1)return E_FAIL;
+  mck.ctx=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(0x564b));
+  p->hContext=mck.ctx;return S_OK;
+ };
+ cb.pfnDestroyContextCb=[](HANDLE,const D3DDDICB_DESTROYCONTEXT* p)->HRESULT{
+  if(!mck.ctx||p->hContext!=mck.ctx)return E_FAIL;
+  mck.ctx=nullptr;return S_OK;
+ };
  DXGI_DDI_BASE_CALLBACKS callbacks{};
  callbacks.pfnPresentCb=[](HANDLE,DXGIDDICB_PRESENT* p)->HRESULT{
-  if(p->hDstAllocation||mck.polls<2||p->pDXGIContext!=&mck)return E_FAIL;
+  if(p->hDstAllocation||mck.polls<2||p->pDXGIContext!=&mck||p->hContext!=mck.ctx)return E_FAIL;
   ++mck.presents;mck.lastSrc=p->hSrcAllocation;return S_OK;
  };
  D3D11DDI_CORELAYER_DEVICECALLBACKS core{};
@@ -164,7 +174,16 @@ inline bool test(HMODULE dll){
    if constexpr(newer){
     DXGI_DDI_ARG_RESOLVESHAREDRESOURCE resolve{present.hDevice,present.hSurfaceToPresent};
     shown=shown&&SUCCEEDED(dx.pfnResolveSharedResource(&resolve));
+    BOOL directFlip=FALSE;
+    t.pfnCheckDirectFlipSupport(h,scan,flip,0,&directFlip);
+    shown=shown&&directFlip==TRUE;
+    t.pfnCheckDirectFlipSupport(h,scan,r,0,&directFlip);
+    shown=shown&&directFlip==FALSE;
    }
+   UINT fmtCaps=0;
+   t.pfnCheckFormatSupport(h,DXGI_FORMAT_B8G8R8X8_UNORM,&fmtCaps);
+   shown=shown&&((fmtCaps&(D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET|D3D10_DDI_FORMAT_SUPPORT_BLENDABLE))==
+                 (D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET|D3D10_DDI_FORMAT_SUPPORT_BLENDABLE));
    shown=shown&&SUCCEEDED(dx.pfnPresent(&present))&&mck.lastSrc==5;
    mck.stale=true;
    shown=shown&&FAILED(dx.pfnPresent(&present));
@@ -173,7 +192,7 @@ inline bool test(HMODULE dll){
    t.pfnDestroyResource(h,opened);t.pfnDestroyResource(h,flip);
    t.pfnDestroyRenderTargetView(h,rt);
    t.pfnDestroyResource(h,scan);t.pfnDestroyResource(h,dst);t.pfnDestroyResource(h,r);t.pfnDestroyDevice(h);
-   return shown&&pixels&&!mck.bo&&!mck.group&&!mck.queue&&!mck.allocated&&!mck.locked;
+   return shown&&pixels&&!mck.ctx&&!mck.bo&&!mck.group&&!mck.queue&&!mck.allocated&&!mck.locked;
   };
   if(d.Interface==D3D11_1_DDI_INTERFACE_VERSION){
    D3D11_1DDI_DEVICEFUNCS t{};d.p11_1DeviceFuncs=&t;if(!check(t))ok=false;

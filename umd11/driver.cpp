@@ -20,6 +20,7 @@ struct Device {
  D3D10DDI_HRTCORELAYER core;
  PFND3D10DDI_SETERROR_CB error;
  PFNDDXGIDDI_PRESENTCB present;
+ HANDLE wddmCtx;
  UINT ctx;
  UINT64 arena;
  csf::Channel channel;
@@ -37,7 +38,7 @@ struct Resource {
 Device& dev(H h){return *static_cast<Device*>(h.pDrvPrivate);}
 Resource& res(R h){return *static_cast<Resource*>(h.pDrvPrivate);}
 bool color(DXGI_FORMAT f){
- return f==DXGI_FORMAT_B8G8R8A8_UNORM||f==DXGI_FORMAT_R8G8B8A8_UNORM;
+ return f==DXGI_FORMAT_B8G8R8A8_UNORM||f==DXGI_FORMAT_B8G8R8X8_UNORM||f==DXGI_FORMAT_R8G8B8A8_UNORM;
 }
 static_assert(DXGI_FORMAT_B8G8R8A8_UNORM==vkb::bgra8&&DXGI_FORMAT_R8G8B8A8_UNORM==vkb::rgba8&&
               DXGI_FORMAT_B8G8R8X8_UNORM==vkb::bgrx8);
@@ -148,7 +149,7 @@ template<class F> void bind(F& f){
  };
  f.pfnDestroyRenderTargetView=[](H,D3D10DDI_HRENDERTARGETVIEW t){static_cast<View*>(t.pDrvPrivate)->~View();};
  f.pfnCheckFormatSupport=[](H,DXGI_FORMAT fmt,UINT* result){
-  *result=color(fmt)?D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET:D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED;
+  *result=color(fmt)?(D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET|D3D10_DDI_FORMAT_SUPPORT_BLENDABLE):D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED;
  };
  f.pfnCheckMultisampleQualityLevels=[](H,DXGI_FORMAT fmt,UINT n,UINT* result){*result=color(fmt)&&n==1?1u:0u;};
  // Phase 3A has no deferred GPU commands. VidMm owns the context until DestroyDevice.
@@ -156,9 +157,26 @@ template<class F> void bind(F& f){
  else {
   f.pfnFlush=[](H h,UINT)->BOOL{if(!dev(h).channel.flush())dev(h).fail(E_FAIL);return FALSE;};
   f.pfnDynamicConstantBufferMapNoOverwrite=map;
+  f.pfnCheckDirectFlipSupport=[](H h,R r1,R r2,UINT flags,BOOL* supported){
+   if(!supported)return;
+   *supported=FALSE;
+   if((flags&~1u)||!r1.pDrvPrivate||!r2.pDrvPrivate)return;
+   auto& a=res(r1);auto& b=res(r2);
+   if(a.width!=b.width||a.height!=b.height||a.format!=b.format||a.pitch!=b.pitch)return;
+   *supported=(ready(dev(h),a)&&ready(dev(h),b))?TRUE:FALSE;
+  };
  }
  f.pfnRelocateDeviceFuncs=[](H,F* table){bind(*table);};
- f.pfnDestroyDevice=[](H h){if(!dev(h).channel.stop())dev(h).fail(E_FAIL);dev(h).~Device();};
+ f.pfnDestroyDevice=[](H h){
+  auto& d=dev(h);
+  if(!d.channel.stop())d.fail(E_FAIL);
+  if(d.wddmCtx&&d.cb->pfnDestroyContextCb){
+   D3DDDICB_DESTROYCONTEXT dc{d.wddmCtx};
+   d.cb->pfnDestroyContextCb(d.rt,&dc);
+   d.wddmCtx=nullptr;
+  }
+  d.~Device();
+ };
 }
 using A=D3D10DDI_HADAPTER;
 HRESULT APIENTRY makeDevice(A a,D3D10DDIARG_CREATEDEVICE* p){
@@ -175,11 +193,22 @@ HRESULT APIENTRY makeDevice(A a,D3D10DDIARG_CREATEDEVICE* p){
  if(FAILED(hr))return hr;
  if(init.ctxId<2||!init.arenaGpuVa)return E_FAIL;
  auto& b=p->DXGIBaseDDI;
+ HANDLE wddmCtx=nullptr;
+ if(cb->pfnCreateContextCb){
+  D3DDDICB_CREATECONTEXT cc{};cc.NodeOrdinal=0;cc.EngineAffinity=1;
+  hr=cb->pfnCreateContextCb(p->hRTDevice.handle,&cc);
+  if(FAILED(hr)||!cc.hContext)return FAILED(hr)?hr:E_FAIL;
+  wddmCtx=cc.hContext;
+ }
  csf::Channel channel{static_cast<Adapter*>(a.pDrvPrivate)->rt,p->hRTDevice.handle,cb->pfnEscapeCb};
- if(!channel.start(init.arenaGpuVa)){channel.stop();return E_FAIL;}
+ if(!channel.start(init.arenaGpuVa)){
+  channel.stop();
+  if(wddmCtx&&cb->pfnDestroyContextCb){D3DDDICB_DESTROYCONTEXT dc{wddmCtx};cb->pfnDestroyContextCb(p->hRTDevice.handle,&dc);}
+  return E_FAIL;
+ }
  new(p->hDrvDevice.pDrvPrivate) Device{p->hRTDevice.handle,cb,p->hRTCoreLayer,
   p->p11UMCallbacks->pfnSetErrorCb,b.pDXGIBaseCallbacks?b.pDXGIBaseCallbacks->pfnPresentCb:nullptr,
-  init.ctxId,init.arenaGpuVa,channel,{}};
+  wddmCtx,init.ctxId,init.arenaGpuVa,channel,{}};
  if(newer)bind(*p->p11_1DeviceFuncs);else bind(*p->p11DeviceFuncs);
  if(b.pDXGIDDIBaseFunctions){if(newer)dxgi(*b.pDXGIDDIBaseFunctions3);else dxgi(*b.pDXGIDDIBaseFunctions);}
  return S_OK;

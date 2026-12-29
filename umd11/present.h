@@ -17,7 +17,7 @@ template<class F> void dxgi(F& f){
    return DXGI_ERROR_UNSUPPORTED;
   auto& src=surface(p->hSurfaceToPresent);
   if(!ready(d,src)||!d.channel.flush())return E_FAIL;
-  DXGIDDICB_PRESENT a{};a.pDXGIContext=p->pDXGIContext;a.hSrcAllocation=src.id;
+  DXGIDDICB_PRESENT a{};a.pDXGIContext=p->pDXGIContext;a.hSrcAllocation=src.id;a.hContext=d.wddmCtx;
   HRESULT hr=d.present(d.rt,&a);if(SUCCEEDED(hr))src.dirty={};return hr;
  };
  f.pfnBlt=[](DXGI_DDI_ARG_BLT*)->HRESULT{return E_NOTIMPL;};
