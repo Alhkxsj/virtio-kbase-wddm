@@ -96,6 +96,13 @@ void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiRecommendFunctionalVidPn=[](HANDLE,const DXGKARG_RECOMMENDFUNCTIONALVIDPN*)->NTSTATUS{return STATUS_GRAPHICS_NO_RECOMMENDED_FUNCTIONAL_VIDPN;};
  d.DxgkDdiEnumVidPnCofuncModality=Modes;
  d.DxgkDdiCommitVidPn=[](HANDLE,const DXGKARG_COMMITVIDPN* p)->NTSTATUS{return p->AffectedVidPnSourceId==0?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
+ d.DxgkDdiUpdateActiveVidPnPresentPath=[](HANDLE,const DXGKARG_UPDATEACTIVEVIDPNPRESENTPATH* p)->NTSTATUS{
+  return (p&&p->VidPnPresentPathInfo.VidPnSourceId==0&&p->VidPnPresentPathInfo.VidPnTargetId==1)?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
+ d.DxgkDdiQueryVidPnHWCapability=[](HANDLE,DXGKARG_QUERYVIDPNHWCAPABILITY* p)->NTSTATUS{
+  if(!p)return STATUS_INVALID_PARAMETER;
+  p->VidPnHWCaps.DriverRotation=0;p->VidPnHWCaps.DriverScaling=0;p->VidPnHWCaps.DriverCloning=0;
+  p->VidPnHWCaps.DriverColorConvert=0;p->VidPnHWCaps.DriverLinkedAdapaterOutput=0;p->VidPnHWCaps.DriverRemoteDisplay=0;
+  return STATUS_SUCCESS;};
  d.DxgkDdiSetVidPnSourceVisibility=[](HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p)->NTSTATUS{((Adapter*)h)->visible=p->Visible;return STATUS_SUCCESS;};
  d.DxgkDdiSetVidPnSourceAddress=[](HANDLE,const DXGKARG_SETVIDPNSOURCEADDRESS*)->NTSTATUS{return STATUS_NOT_SUPPORTED;};
  d.DxgkDdiControlInterrupt=[](HANDLE,DXGK_INTERRUPT_TYPE,BOOLEAN)->NTSTATUS{return STATUS_NOT_SUPPORTED;};

@@ -19,5 +19,7 @@ extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driver,PUNICODE_STRING path){
  DEFER(QueryCurrentFence);DEFER(CollectDbgInfo);DEFER(GetScanLine);
  DEFER(CreateProcess);DEFER(DestroyProcess);DEFER(SubmitCommandVirtual);
  DEFER(GetNodeMetadata);DEFER(CancelCommand);DEFER(ResetEngine);DEFER(QueryEngineStatus);
+ DEFER(CalibrateGpuClock);
+ d.DxgkDdiSetStablePowerState=[](HANDLE,const DXGKARG_SETSTABLEPOWERSTATE*){};
  return DxgkInitialize(driver,path,&d);
 }

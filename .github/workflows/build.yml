@@ -39,7 +39,7 @@ jobs:
             $hash,$file=$row -split '  '
             if((Get-FileHash $file).Hash -ne $hash){throw $file}
           }
-          $c=Import-Certificate -FilePath vkbase.cer -CertStoreLocation Cert:\CurrentUser\Root
+          $c=Import-Certificate -FilePath vkbase.cer -CertStoreLocation Cert:\LocalMachine\Root
           try{
             foreach($f in 'vkbase_kmd.sys','vkbdiag.exe','vkbase.cat'){
               $s=Get-AuthenticodeSignature $f
@@ -50,4 +50,4 @@ jobs:
             }
             ./vkbdiag.exe --self-test
             if($LASTEXITCODE){throw 'ABI'}
-          }finally{Remove-Item "Cert:\CurrentUser\Root\$($c.Thumbprint)"}
+          }finally{Remove-Item "Cert:\LocalMachine\Root\$($c.Thumbprint)" -ErrorAction SilentlyContinue}
