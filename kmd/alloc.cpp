@@ -179,6 +179,7 @@ NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
  return STATUS_SUCCESS;
 }
 static void FreeAlloc(Adapter*a,VkbAlloc*al){
+ if(!al)return;
  if(a->activePrimary==al){
   if(a->online&&!a->fault)ApplyScanout(a,nullptr,false);
   SetActivePrimary(a,nullptr);

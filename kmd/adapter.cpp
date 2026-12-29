@@ -398,7 +398,10 @@ struct DmaNotifyCtx {
  Adapter* a;
  UINT fenceId,node,engine;
 };
+static KSYNCHRONIZE_ROUTINE NotifyDmaRoutine;
+_Use_decl_annotations_
 static BOOLEAN NotifyDmaRoutine(PVOID param){
+ if(!param)return FALSE;
  auto* n=(DmaNotifyCtx*)param;
  DXGKARGCB_NOTIFY_INTERRUPT_DATA d{};
  d.InterruptType=DXGK_INTERRUPT_DMA_COMPLETED;

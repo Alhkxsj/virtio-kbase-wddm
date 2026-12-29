@@ -142,7 +142,10 @@ bool RunCursorTest(Adapter*a,u32 count,u32* completed){
  if(completed)*completed=done;
  return done==count;
 }
+static KSYNCHRONIZE_ROUTINE NotifyVsyncRoutine;
+_Use_decl_annotations_
 static BOOLEAN NotifyVsyncRoutine(PVOID param){
+ if(!param)return FALSE;
  auto* a=(Adapter*)param;
  if(InterlockedCompareExchange(&a->vsyncEnabled,0,0)){
   DXGKARGCB_NOTIFY_INTERRUPT_DATA d{};
