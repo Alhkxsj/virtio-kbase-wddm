@@ -77,7 +77,8 @@ int main(int argc,char** argv){
     p.scanoutResId,p.activePrimaryResId,p.scanoutVa);
    rc=0;}
   }
-  D3DKMT_CLOSEADAPTER close{a.hAdapter};D3DKMTCloseAdapter(&close);
+  D3DKMT_CLOSEADAPTER close{a.hAdapter};
+  const NTSTATUS closeSt=D3DKMTCloseAdapter(&close);(void)closeSt;
  }
  if(rc==5)puts("{\"error\":\"no matching adapter or diagnostic failed\"}");
  return rc;

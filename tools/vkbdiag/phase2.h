@@ -15,7 +15,7 @@ struct Device {
   D3DKMT_CREATEDEVICE c{};c.hAdapter=a;
   Check(D3DKMTCreateDevice(&c),"create-device");id=c.hDevice;
  }
- ~Device(){D3DKMT_DESTROYDEVICE x{};x.hDevice=id;D3DKMTDestroyDevice(&x);}
+ ~Device(){D3DKMT_DESTROYDEVICE x{};x.hDevice=id;const NTSTATUS st=D3DKMTDestroyDevice(&x);(void)st;}
  template<class T> void Escape(u32 op,T& p) const{
   p.h.size=sizeof p;p.h.major=1;p.h.op=op;
   D3DKMT_ESCAPE e{};e.hAdapter=adapter;e.hDevice=id;e.Type=D3DKMT_ESCAPE_DRIVERPRIVATE;
@@ -59,7 +59,7 @@ struct Resource {
   if(resource||alloc){
    D3DKMT_DESTROYALLOCATION2 x{};x.hDevice=dev.id;x.hResource=resource;
    if(!resource){x.phAllocationList=&alloc;x.AllocationCount=1;}
-   D3DKMTDestroyAllocation2(&x);
+   const NTSTATUS st=D3DKMTDestroyAllocation2(&x);(void)st;
   }
  }
  void Create(u32 kind,bool image=false){
@@ -93,7 +93,7 @@ struct Resource {
 struct Paging {
  D3DKMT_CREATEPAGINGQUEUE q{};
  explicit Paging(Id d){q.hDevice=d;Check(D3DKMTCreatePagingQueue(&q),"paging-queue");}
- ~Paging(){D3DDDI_DESTROYPAGINGQUEUE x{};x.hPagingQueue=q.hPagingQueue;D3DKMTDestroyPagingQueue(&x);}
+ ~Paging(){D3DDDI_DESTROYPAGINGQUEUE x{};x.hPagingQueue=q.hPagingQueue;const NTSTATUS st=D3DKMTDestroyPagingQueue(&x);(void)st;}
 };
 static void Arena(Device& d){
  Paging paging(d.id);
@@ -115,7 +115,7 @@ static void Arena(Device& d){
   auto p=(volatile u64*)lock.pData;
   if(p){p[0]=0x564b425f4152454eULL;MemoryBarrier();valid=p[0]==0x564b425f4152454eULL;}
  }catch(...){
-  D3DKMT_UNLOCK2 x{};x.hDevice=d.id;x.hAllocation=r.alloc;D3DKMTUnlock2(&x);throw;
+  D3DKMT_UNLOCK2 x{};x.hDevice=d.id;x.hAllocation=r.alloc;const NTSTATUS st=D3DKMTUnlock2(&x);(void)st;throw;
  }
  D3DKMT_UNLOCK2 x{};x.hDevice=d.id;x.hAllocation=r.alloc;
  Check(D3DKMTUnlock2(&x),"unlock");

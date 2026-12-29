@@ -89,7 +89,7 @@ inline HRESULT APIENTRY LiveAllocate(HANDLE,D3DDDICB_ALLOCATE* p){
   if(ns<0){
    D3DKMT_DESTROYALLOCATION2 da{};
    da.hDevice=st->device;da.hResource=ca.hResource;
-   D3DKMTDestroyAllocation2(&da);
+   const NTSTATUS dst=D3DKMTDestroyAllocation2(&da);(void)dst;
    return NtToHr(ns);
   }
  }
@@ -107,7 +107,7 @@ inline HRESULT APIENTRY LiveDeallocate(HANDLE,const D3DDDICB_DEALLOCATE* p){
   if(it->arena){
    D3DKMT_EVICT ev{};
    ev.hDevice=st->device;ev.NumAllocations=1;ev.AllocationList=&it->alloc;
-   D3DKMTEvict(&ev);
+   const NTSTATUS est=D3DKMTEvict(&ev);(void)est;
   }
   D3DKMT_DESTROYALLOCATION2 da{};
   da.hDevice=st->device;da.hResource=it->res;
@@ -436,11 +436,11 @@ inline int Run(D3DKMT_HANDLE adapter){
 
  if(st.pagingQueue){
   D3DDDI_DESTROYPAGINGQUEUE dpq{st.pagingQueue};
-  D3DKMTDestroyPagingQueue(&dpq);
+  const NTSTATUS pst=D3DKMTDestroyPagingQueue(&dpq);(void)pst;
  }
  if(st.device){
   D3DKMT_DESTROYDEVICE dd{st.device};
-  D3DKMTDestroyDevice(&dd);
+  const NTSTATUS dst=D3DKMTDestroyDevice(&dd);(void)dst;
  }
  g_live=nullptr;
  if(dll)FreeLibrary(dll);
