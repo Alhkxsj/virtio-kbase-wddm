@@ -49,7 +49,7 @@ $names=@($exports | Where-Object {$_ -match '^\s*\d+\s+[0-9a-f]+\s+[0-9a-f]{8}\s
 if(($names -join ',') -cne 'OpenAdapter10,OpenAdapter10_2'){throw 'UMD exports'}
 cl /nologo /std:c++17 /EHsc /W4 /WX /external:anglebrackets /external:W0 /MT $opt @ddi "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib advapi32.lib
 Remove-Item *.obj
-Copy-Item "$root/package/*" .
+Copy-Item "$root/package/vkbase.inf","$root/package/install-test.ps1" .
 . "$root/ci/graphics.ps1"
 & "$wdk/InfVerif.exe" /w vkbase.inf
 if(!$TestSign){Pop-Location;return}

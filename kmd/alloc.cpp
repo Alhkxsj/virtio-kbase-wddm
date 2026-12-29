@@ -1,27 +1,18 @@
 #include "vkb.h"
 #include "../include/surface.h"
-static u32 BppForFormat(D3DDDIFORMAT f){
+static NTSTATUS StandardImage(VkbAllocPriv* priv,u32 width,u32 height,D3DDDIFORMAT f){
+ u32 dxgi=0;
  switch(f){
- case D3DDDIFMT_A8R8G8B8:
- case D3DDDIFMT_X8R8G8B8:
- case D3DDDIFMT_A8B8G8R8:
- case D3DDDIFMT_X8B8G8R8:
-  return 4;
- case D3DDDIFMT_R5G6B5:
-  return 2;
- default:
-  return 4;
+ case D3DDDIFMT_A8R8G8B8:dxgi=vkb::bgra8;break;
+ case D3DDDIFMT_X8R8G8B8:dxgi=vkb::bgrx8;break;
+ case D3DDDIFMT_A8B8G8R8:dxgi=vkb::rgba8;break;
+ default:return STATUS_NOT_SUPPORTED;
  }
-}
-static void MapVirtioFmt(D3DDDIFORMAT f,u32* vfmt,u32* fourcc){
- switch(f){
- case D3DDDIFMT_A8R8G8B8:
-  *vfmt=kFmtB8G8R8A8;*fourcc=kFourccArgb8888;break;
- case D3DDDIFMT_A8B8G8R8:
-  *vfmt=vkb::format(vkb::rgba8).virtio;*fourcc=vkb::format(vkb::rgba8).fourcc;break;
- default:
-  *vfmt=kFmtB8G8R8X8;*fourcc=kFourccXrgb8888;break;
- }
+ if(!vkb::linear(width,height,width*4,dxgi,64ull<<20))return STATUS_INVALID_PARAMETER;
+ priv->width=width;priv->height=height;priv->stride=width*4;
+ auto fmt=vkb::format(dxgi);
+ priv->format=fmt.virtio;priv->fourcc=fmt.fourcc;
+ return STATUS_SUCCESS;
 }
 static NTSTATUS GetStdAlloc(HANDLE,DXGKARG_GETSTANDARDALLOCATIONDRIVERDATA* p){
  if(!p)return STATUS_INVALID_PARAMETER;
@@ -40,51 +31,33 @@ static NTSTATUS GetStdAlloc(HANDLE,DXGKARG_GETSTANDARDALLOCATIONDRIVERDATA* p){
   if(!p->pCreateSharedPrimarySurfaceData)return STATUS_INVALID_PARAMETER;
   {
    auto* s=p->pCreateSharedPrimarySurfaceData;
-   if((s->Format!=D3DDDIFMT_A8R8G8B8&&s->Format!=D3DDDIFMT_X8R8G8B8)||
-      s->VidPnSourceId!=0)return STATUS_NOT_SUPPORTED;
-   priv->primary=1;
-   if(!s->Width||!s->Height||s->Width>16384||s->Height>16384)return STATUS_INVALID_PARAMETER;
-   priv->width=s->Width;priv->height=s->Height;
-   if(s->Format!=D3DDDIFMT_A8R8G8B8&&s->Format!=D3DDDIFMT_X8R8G8B8&&s->Format!=D3DDDIFMT_A8B8G8R8)return STATUS_NOT_SUPPORTED;
-   priv->stride=s->Width*BppForFormat(s->Format);
-   priv->vidPnSourceId=s->VidPnSourceId;
-   MapVirtioFmt(s->Format,&priv->format,&priv->fourcc);
-   return STATUS_SUCCESS;
+   if(s->VidPnSourceId!=0)return STATUS_NOT_SUPPORTED;
+   priv->primary=1;priv->vidPnSourceId=0;
+   return StandardImage(priv,s->Width,s->Height,s->Format);
   }
  case D3DKMDT_STANDARDALLOCATION_SHADOWSURFACE:
   if(!p->pCreateShadowSurfaceData)return STATUS_INVALID_PARAMETER;
   {
    auto* s=p->pCreateShadowSurfaceData;
-   if(!s->Width||!s->Height||s->Width>16384||s->Height>16384)return STATUS_INVALID_PARAMETER;
-   priv->width=s->Width;priv->height=s->Height;
-   if(s->Format!=D3DDDIFMT_A8R8G8B8&&s->Format!=D3DDDIFMT_X8R8G8B8&&s->Format!=D3DDDIFMT_A8B8G8R8)return STATUS_NOT_SUPPORTED;
-   priv->stride=s->Width*BppForFormat(s->Format);
-   s->Pitch=priv->stride;
-   MapVirtioFmt(s->Format,&priv->format,&priv->fourcc);
-   return STATUS_SUCCESS;
+   auto status=StandardImage(priv,s->Width,s->Height,s->Format);
+   if(NT_SUCCESS(status))s->Pitch=priv->stride;
+   return status;
   }
  case D3DKMDT_STANDARDALLOCATION_STAGINGSURFACE:
   if(!p->pCreateStagingSurfaceData)return STATUS_INVALID_PARAMETER;
   {
    auto* s=p->pCreateStagingSurfaceData;
-   if(!s->Width||!s->Height||s->Width>16384||s->Height>16384)return STATUS_INVALID_PARAMETER;
-   priv->width=s->Width;priv->height=s->Height;
-   priv->stride=s->Width*4u;
-   s->Pitch=priv->stride;
-   priv->format=kFmtB8G8R8X8;priv->fourcc=kFourccXrgb8888;
-   return STATUS_SUCCESS;
+   auto status=StandardImage(priv,s->Width,s->Height,D3DDDIFMT_X8R8G8B8);
+   if(NT_SUCCESS(status))s->Pitch=priv->stride;
+   return status;
   }
  case D3DKMDT_STANDARDALLOCATION_GDISURFACE:
   if(!p->pCreateGdiSurfaceData)return STATUS_INVALID_PARAMETER;
   {
    auto* s=p->pCreateGdiSurfaceData;
-   if(!s->Width||!s->Height||s->Width>16384||s->Height>16384)return STATUS_INVALID_PARAMETER;
-   priv->width=s->Width;priv->height=s->Height;
-   if(s->Format!=D3DDDIFMT_A8R8G8B8&&s->Format!=D3DDDIFMT_X8R8G8B8&&s->Format!=D3DDDIFMT_A8B8G8R8)return STATUS_NOT_SUPPORTED;
-   priv->stride=s->Width*BppForFormat(s->Format);
-   s->Pitch=priv->stride;
-   MapVirtioFmt(s->Format,&priv->format,&priv->fourcc);
-   return STATUS_SUCCESS;
+   auto status=StandardImage(priv,s->Width,s->Height,s->Format);
+   if(NT_SUCCESS(status))s->Pitch=priv->stride;
+   return status;
   }
  default:
   return STATUS_NOT_SUPPORTED;
@@ -434,7 +407,6 @@ static NTSTATUS DescribeAlloc(HANDLE ctx,DXGKARG_DESCRIBEALLOCATION* p){
  if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
  AdapterPin lifetime((Adapter*)ctx);if(!lifetime.a)return STATUS_DELETE_PENDING;
  if(!p||!p->hAllocation)return STATUS_INVALID_PARAMETER;
- if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
  auto a=(Adapter*)ctx;DeviceLock guard(a);
  auto* al=Allocation(a,p->hAllocation);
  if(!al||al->magic!=kAllocMagic)return STATUS_INVALID_PARAMETER;

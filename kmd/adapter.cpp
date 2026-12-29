@@ -89,8 +89,23 @@ static NTSTATUS Stop(PVOID ctx){
  TraceReg(L"TraceStop",1);
  StopWorker(a);
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
- for(auto l=a->devices.Flink;l!=&a->devices;l=l->Flink)
-  ReleaseHost(CONTAINING_RECORD(l,VkbDevice,link));
+ // Context IDs, mappings and imports cease to exist on transport reset.
+ // Keep OS handles valid for late close/destroy, never recycle stale host IDs.
+ for(auto l=a->devices.Flink;l!=&a->devices;l=l->Flink){
+  auto d=CONTAINING_RECORD(l,VkbDevice,link);
+  for(auto i=d->opens.Flink;i!=&d->opens;i=i->Flink){
+   auto o=CONTAINING_RECORD(i,VkbOpenAlloc,link);
+   o->attached=false;o->gpuVa=0;
+  }
+  ReleaseHost(d);
+ }
+ for(auto l=a->allocations.Flink;l!=&a->allocations;l=l->Flink){
+  auto al=CONTAINING_RECORD(l,VkbAlloc,link);
+  al->resId=al->hostBoId=0;
+  al->gpuVa=al->arenaOff=0;
+ }
+ a->info.activePrimaryResId=a->info.scanoutResId=0;
+ a->info.scanoutVa=0;
  Shutdown(a);KeReleaseMutex(&a->lock,FALSE);return STATUS_SUCCESS;
 }
 static NTSTATUS Remove(PVOID ctx){
@@ -253,6 +268,7 @@ void DropDevice(VkbDevice*d){
  ReleaseHost(d);RemoveEntryList(&d->link);d->magic=0;ExFreePool(d);
 }
 static NTSTATUS CreateDev(HANDLE ctx,DXGKARG_CREATEDEVICE*p){
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
  if(!p)return STATUS_INVALID_PARAMETER;
  AdapterPin lifetime((Adapter*)ctx);if(!lifetime.a)return STATUS_DELETE_PENDING;
  auto d=(VkbDevice*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbDevice),'dBkV');
