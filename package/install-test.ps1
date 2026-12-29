@@ -27,8 +27,11 @@ foreach($row in Get-Content SHA256SUMS.txt){
 foreach($file in 'vkbase.inf','vkbase.cat','vkbase_kmd.sys','vkbase.cer','vkbase_umd11.dll','vkbdiag.exe','install-test.ps1'){
  if(!$verified[$file]){throw "Missing checksum: $file"}
 }
+$inFiles=$false
 foreach($row in Get-Content vkbase.inf){
- if($row -match '^([a-z0-9_.-]+)=1$' -and !$verified[$Matches[1]]){throw "Missing checksum: $row"}
+ $t=$row.Trim()
+ if($t -match '^\[(.+)\]$'){$inFiles=($Matches[1] -eq 'SourceDisksFiles');continue}
+ if($inFiles -and $t -match '^([a-z0-9_.-]+)=1$' -and !$verified[$Matches[1]]){throw "Missing checksum: $t"}
 }
 RemoveVkbaseDriver
 foreach($s in 'Root','TrustedPublisher'){Import-Certificate -FilePath ./vkbase.cer -CertStoreLocation "Cert:\LocalMachine\$s"}
