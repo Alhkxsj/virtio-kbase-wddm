@@ -34,7 +34,7 @@ $opt=if($Config -eq 'Debug'){'/Od'}else{'/O2'}
 Remove-Item *.obj -ErrorAction SilentlyContinue
 $src=(Get-ChildItem "$root/kmd/*.cpp").FullName
 cl /nologo /c /kernel /Oi /std:c++17 /W3 $opt /GS /GR- /Zl /D_ARM64_ /DARM64 /D_WIN64 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000008 "/I$km" "/I$km/crt" "/I$inc" "/I$km/../shared" @src
-link /nologo /driver /subsystem:native /machine:arm64 /entry:GsDriverEntry /nodefaultlib /out:vkbase_kmd.sys "/libpath:$lib" *.obj ntoskrnl.lib hal.lib displib.lib BufferOverflowFastFailK.lib
+link /nologo /driver /subsystem:native /machine:arm64 /entry:GsDriverEntry /nodefaultlib /out:vkbase_kmd.sys "/libpath:$lib" *.obj ntoskrnl.lib hal.lib displib.lib BufferOverflowFastFailK.lib arm64rt.lib libcntpr.lib
 cl /nologo /std:c++17 /EHsc /MT $opt "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib
 Remove-Item *.obj
 Copy-Item "$root/package/*" .

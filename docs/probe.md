@@ -1,0 +1,27 @@
+# MT6991 probe, 26300.9457 baseline
+
+The APK ships a JNI DSO (ELF entry zero), not a CLI. Used the normal
+[0d20754 Android executable](https://github.com/AnyLaySys/qemu-gzvm/actions/runs/52415754457)
+from artifact 18101835574. The artifact JNI and installed JNI hashes differ.
+Firmware SHA256: 01897df8a67da51fdc7de78e8ea7f6e95337cc216cef1977afba4b106648bd00.
+
+Device help defaults: hostmem=0, vectors=3, xres=1280, yres=800.
+Used virt/gzvm, host CPU, 8 vCPUs, no default devices, no NIC, no ramfb,
+display none, one vector per PCI function. Order: blk, keyboard, tablet,
+virtio-gpu-kbase-pci,hostmem=256M,vectors=1,xres=1280,yres=720.
+Each boot used a fresh qcow2 overlay and -no-reboot.
+
+|QMP region|inclusive GPA|attributes|
+|---|---|---|
+|1|10010000–10010fff|32, MSI-X|
+|2|1000c000–1000ffff|32 prefetchable, common/ISR/device/notify at 4K steps|
+|4/5|400000000–40fffffff|64 prefetchable, virtio-kbase-arena RAM|
+
+Both 1536 and 2560 MiB produced these ranges. One registration followed
+by kept-mapped events. The smaller run stayed alive through the last
+49.5 s sample. At 2560 MiB screendump showed TianoCore at 1280x720 and
+BdsDxe boot text, then an inactive display. Serial reported Boot0002 start,
+Windows kernel patches and active trampolines. This proves early graphics
+and OS loader activity, not the specific GOP handle, desktop, or KMD binding.
+Never bake these BAR addresses into the driver.
+Repeat 2560 MiB boot reached 58,869,760 guest read bytes and 51,712 written. Host memory guard requested QMP quit at 641 MiB MemAvailable. SHUTDOWN reason host-qmp-quit.
