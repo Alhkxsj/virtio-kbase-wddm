@@ -48,6 +48,7 @@ static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  InitializeListHead(&a->devices);InitializeListHead(&a->allocations);
  a->nextCtxId=1;a->shmemSlotMask[0]=1;
  ExInitializeRundownProtection(&a->users);
+ KeInitializeSpinLock(&a->fenceLock);
  KeInitializeEvent(&a->flipEvent,SynchronizationEvent,FALSE);
  KeInitializeMutex(&a->powerLock,0);
  KeInitializeMutex(&a->lock,0);a->pdo=p;a->nextResId=16;*out=a;return STATUS_SUCCESS;
@@ -366,11 +367,45 @@ static BOOLEAN NotifyDmaRoutine(PVOID param){
  n->a->dx.DxgkCbQueueDpc(n->a->dx.DeviceHandle);
  return TRUE;
 }
-static NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
+NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
  InterlockedExchange(&a->wddmFence,(LONG)fenceId);
  DmaNotifyCtx n{a,fenceId,node,engine};
  BOOLEAN ret=FALSE;
  return a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyDmaRoutine,&n,0,&ret);
+}
+static NTSTATUS QueueWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
+ KIRQL old;
+ KeAcquireSpinLock(&a->fenceLock,&old);
+ u32 next=(a->fenceTail+1)%kFenceQueueCap;
+ if(next==a->fenceHead){
+  KeReleaseSpinLock(&a->fenceLock,old);
+  return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+ }
+ a->fenceQ[a->fenceTail]={fenceId,node,engine};
+ a->fenceTail=next;
+ KeReleaseSpinLock(&a->fenceLock,old);
+ if(KeGetCurrentIrql()<=DISPATCH_LEVEL){
+  KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);
+ }else{
+  InterlockedExchange(&a->flipPending,1);
+  a->dx.DxgkCbQueueDpc(a->dx.DeviceHandle);
+ }
+ return STATUS_SUCCESS;
+}
+void DrainPendingFences(Adapter* a){
+ for(;;){
+  PendingFence item{};
+  KIRQL old;
+  KeAcquireSpinLock(&a->fenceLock,&old);
+  if(a->fenceHead==a->fenceTail){
+   KeReleaseSpinLock(&a->fenceLock,old);
+   break;
+  }
+  item=a->fenceQ[a->fenceHead];
+  a->fenceHead=(a->fenceHead+1)%kFenceQueueCap;
+  KeReleaseSpinLock(&a->fenceLock,old);
+  if(a->online)CompleteWddmFence(a,item.fenceId,item.node,item.engine);
+ }
 }
 static NTSTATUS BuildPaging(HANDLE ctx,DXGKARG_BUILDPAGINGBUFFER* p){
  if(!p)return STATUS_INVALID_PARAMETER;
@@ -379,11 +414,11 @@ static NTSTATUS BuildPaging(HANDLE ctx,DXGKARG_BUILDPAGINGBUFFER* p){
 }
 static NTSTATUS SubmitCmd(HANDLE ctx,const DXGKARG_SUBMITCOMMAND* p){
  if(!p)return STATUS_INVALID_PARAMETER;
- return CompleteWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
+ return QueueWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
 }
 static NTSTATUS SubmitCmdVirtual(HANDLE ctx,const DXGKARG_SUBMITCOMMANDVIRTUAL* p){
  if(!p)return STATUS_INVALID_PARAMETER;
- return CompleteWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
+ return QueueWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
 }
 static VOID SetRootPt(HANDLE,const DXGKARG_SETROOTPAGETABLE*){}
 static SIZE_T GetRootPtSize(HANDLE,DXGKARG_GETROOTPAGETABLESIZE* p){

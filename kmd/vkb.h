@@ -46,6 +46,8 @@ struct VkbOpenAlloc {
  u32 magic; VkbAlloc* alloc; VkbDevice* dev; u64 gpuVa; bool attached;
  LIST_ENTRY link;
 };
+struct PendingFence { u32 fenceId,node,engine; };
+constexpr u32 kFenceQueueCap=256;
 struct Adapter {
  DXGKRNL_INTERFACE dx;
  PDEVICE_OBJECT pdo;
@@ -71,6 +73,9 @@ struct Adapter {
  volatile LONG flipPending,workerStop,vsyncEnabled;
  KEVENT flipEvent,workerExited;
  PVOID workerObj;
+ KSPIN_LOCK fenceLock;
+ PendingFence fenceQ[kFenceQueueCap];
+ u32 fenceHead,fenceTail;
 };
 inline USHORT Read16(PUCHAR p){return READ_REGISTER_USHORT((PUSHORT)p);}
 inline void Write16(PUCHAR p,USHORT n){WRITE_REGISTER_USHORT((PUSHORT)p,n);}
@@ -97,6 +102,8 @@ NTSTATUS StartWorker(Adapter*);
 void StopWorker(Adapter*);
 void SignalFlip(Adapter*,HANDLE);
 void NotifyVsync(Adapter*);
+NTSTATUS CompleteWddmFence(Adapter*,u32,u32,u32);
+void DrainPendingFences(Adapter*);
 void InstallVidpn(DRIVER_INITIALIZATION_DATA&);
 void InstallAdapter(DRIVER_INITIALIZATION_DATA&);
 void InstallAlloc(DRIVER_INITIALIZATION_DATA&);

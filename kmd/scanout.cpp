@@ -164,6 +164,7 @@ static VOID WorkerMain(PVOID ctx){
  for(;;){
   KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,nullptr);
   if(InterlockedCompareExchange(&a->workerStop,0,0))break;
+  DrainPendingFences(a);
   bool shown=false;
   {
    DeviceLock guard(a);
@@ -175,6 +176,7 @@ static VOID WorkerMain(PVOID ctx){
   }
   if(shown)NotifyVsync(a);
  }
+ DrainPendingFences(a);
  KeSetEvent(&a->workerExited,IO_NO_INCREMENT,FALSE);
  PsTerminateSystemThread(STATUS_SUCCESS);
 }
