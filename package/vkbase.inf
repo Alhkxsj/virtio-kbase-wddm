@@ -1,0 +1,52 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=Display
+ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%Vendor%
+CatalogFile=vkbase.cat
+DriverVer=01/01/2026,0.1.0.0
+PnpLockdown=1
+
+[Manufacturer]
+%Vendor%=Models,NTarm64.10.0...22000
+
+[Models.NTarm64.10.0...22000]
+%Device%=Install,PCI\VEN_1AF4&DEV_1050
+
+[Install.NT]
+CopyFiles=DriverFiles
+FeatureScore=F8
+
+[Install.NT.Services]
+AddService=vkbase,0x2,Service
+
+[Install.NT.HW]
+AddReg=Msi
+
+[Msi]
+HKR,"Interrupt Management\MessageSignaledInterruptProperties",MSISupported,0x10001,1
+HKR,"Interrupt Management\MessageSignaledInterruptProperties",MessageNumberLimit,0x10001,1
+
+[Service]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\vkbase_kmd.sys
+
+[DestinationDirs]
+DriverFiles=13
+
+[DriverFiles]
+vkbase_kmd.sys
+
+[SourceDisksNames]
+1=%Media%,,,
+
+[SourceDisksFiles]
+vkbase_kmd.sys=1
+
+[Strings]
+Vendor="Alhkxsj"
+Device="VirtIO Kbase Diagnostic Adapter"
+Media="Vkbase ARM64"

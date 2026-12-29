@@ -1,0 +1,10 @@
+out/
+dist/
+.vs/
+*.user
+*.pfx
+*.obj
+*.pdb
+*.cer
+*.sys
+*.exe

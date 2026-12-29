@@ -1,0 +1,90 @@
+#include "vkb.h"
+struct Desc {u64 pa;u32 bytes;USHORT flags,next;};
+static u64 Phys(PUCHAR p){return MmGetPhysicalAddress(p).QuadPart;}
+bool Reset(Adapter*a){
+ if(!a->common)return true;
+ WRITE_REGISTER_UCHAR(a->common+20,0);
+ for(int i=0;i<1000;i++){
+  if(!READ_REGISTER_UCHAR(a->common+20))return true;
+  KeStallExecutionProcessor(10);
+ }
+ return false;
+}
+NTSTATUS Init(Adapter*a){
+ auto c=a->common;auto fail=STATUS_DEVICE_CONFIGURATION_ERROR;
+ if(!Reset(a))return fail;
+ WRITE_REGISTER_UCHAR(c+20,3);
+ for(ULONG i=0;i<2;i++){
+  ULONG bits=i?1:0x19;
+  Write32(c,i);
+  if((READ_REGISTER_ULONG((PULONG)(c+4))&bits)!=bits)return fail;
+  Write32(c+8,i);Write32(c+12,bits);
+ }
+ WRITE_REGISTER_UCHAR(c+20,11);
+ if(READ_REGISTER_UCHAR(c+20)!=11||Read16(c+18)<2)return fail;
+ Write16(c+16,0);if(Read16(c+16))return fail;
+ for(USHORT i=0;i<2;i++){
+  Write16(c+22,i);auto& q=a->q[i];
+  q.n=Read16(c+24);
+  if(q.n<2||q.n>256||(q.n&(q.n-1))||Read16(c+28))return fail;
+  a->info.queues[i]=q.n;
+  u64 offset=u64(Read16(c+30))*a->stride;
+  if(offset>a->notifySize-2||offset%2)return fail;
+  q.notify=ULONG(offset);
+  Write16(c+26,0);if(Read16(c+26))return fail;
+  PHYSICAL_ADDRESS hi;hi.QuadPart=MAXLONGLONG;
+  q.data=(PUCHAR)MmAllocateContiguousMemory(20480,hi);
+  if(!q.data)return STATUS_INSUFFICIENT_RESOURCES;
+  RtlZeroMemory(q.data,20480);
+  KeInitializeEvent(&q.done,NotificationEvent,FALSE);
+  for(int j=0;j<3;j++){
+   u64 pa=Phys(q.data+4096*j);
+   Write32(c+32+j*8,ULONG(pa));Write32(c+36+j*8,ULONG(pa>>32));
+  }
+  Write16(c+28,1);
+ }
+ WRITE_REGISTER_UCHAR(c+20,15);
+ return Open(a)?STATUS_SUCCESS:STATUS_DEVICE_PROTOCOL_ERROR;
+}
+void Shutdown(Adapter*a){
+ if(a->context&&!a->fault)Close(a);
+ InterlockedExchange(&a->online,0);
+ bool safe=Reset(a);
+ KeFlushQueuedDpcs();
+ for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
+ for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}
+ a->common=nullptr;a->context=a->blob=false;
+}
+void Drain(Adapter*a,Queue&q){
+ if(!q.data||InterlockedCompareExchange(&q.active,1,1)!=1)return;
+ auto used=q.data+8192;
+ auto idx=*(volatile USHORT*)(used+2);
+ if(idx==q.used||InterlockedCompareExchange(&q.active,2,1)!=1)return;
+ KeMemoryBarrier();
+ auto e=(ULONG*)(used+4+8*(q.used%q.n));
+ if(USHORT(idx-q.used)!=1||e[0]||e[1]>4096)InterlockedExchange(&a->fault,1);
+ q.length=e[1];q.used=idx;
+ InterlockedExchange(&q.active,0);
+ KeSetEvent(&q.done,0,FALSE);
+}
+bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
+ auto& q=a->q[0];if(a->fault||!q.data||bytes>4096)return false;
+ auto p=q.data;auto h=(Header*)req;
+ h->flags=1;h->fence=++a->issued;
+ RtlCopyMemory(p+12288,req,bytes);RtlZeroMemory(p+16384,4096);
+ auto d=(Desc*)p;
+ d[0]={Phys(p+12288),bytes,1,1};d[1]={Phys(p+16384),4096,2,0};
+ KeClearEvent(&q.done);InterlockedExchange(&q.active,1);
+ *(USHORT*)(p+4100+2*(q.avail%q.n))=0;
+ KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
+ Write16(a->notify+q.notify,0);
+ LARGE_INTEGER delay;delay.QuadPart=-10000;
+ for(int i=0;i<2000;i++){
+  if(!a->online)Drain(a,q);
+  if(KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay)==STATUS_SUCCESS){
+   auto rsp=(Header*)(p+16384);
+   return !a->fault&&q.length>=24&&rsp->type==expect&&rsp->fence==h->fence&&VkbRetirePrefix(a,h->fence);
+  }
+ }
+ InterlockedExchange(&a->fault,1);return false;
+}

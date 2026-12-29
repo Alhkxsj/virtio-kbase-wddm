@@ -1,0 +1,53 @@
+name: WDDM
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux-abi-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Alhkxsj/virtio-kbase
+          ref: 143420888e49f98ba8b0ed1977c48466ccc2b8f8
+          path: host
+      - run: g++ -std=c++17 -DHOST_CHECK -Ihost/include tests/abi_layout.cpp -o abi && ./abi
+  build-wddm-arm64:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - run: pwsh ./ci/build.ps1 -Arch ARM64 -Config Release -TestSign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vkbase-wddm-arm64-release
+          path: dist/*.zip
+          if-no-files-found: error
+  verify-arm64:
+    needs: build-wddm-arm64
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vkbase-wddm-arm64-release
+      - shell: pwsh
+        run: |
+          Expand-Archive vkbase-wddm-arm64-release.zip pkg
+          cd pkg
+          if($env:PROCESSOR_ARCHITECTURE -ne 'ARM64'){throw 'wrong host'}
+          foreach($row in Get-Content SHA256SUMS.txt){
+            $hash,$file=$row -split '  '
+            if((Get-FileHash $file).Hash -ne $hash){throw $file}
+          }
+          $c=Import-Certificate -FilePath vkbase.cer -CertStoreLocation Cert:\CurrentUser\Root
+          try{
+            foreach($f in 'vkbase_kmd.sys','vkbdiag.exe','vkbase.cat'){
+              $s=Get-AuthenticodeSignature $f
+              if($s.Status -ne 'Valid' -or $s.SignerCertificate.Thumbprint -ne $c.Thumbprint){throw "$f $($s.Status)"}
+              if($f -like '*.cat'){continue}
+              $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path)
+              if([BitConverter]::ToUInt16($b,[BitConverter]::ToInt32($b,60)+4) -ne 0xaa64){throw $f}
+            }
+            ./vkbdiag.exe --self-test
+            if($LASTEXITCODE){throw 'ABI'}
+          }finally{Remove-Item "Cert:\CurrentUser\Root\$($c.Thumbprint)"}
