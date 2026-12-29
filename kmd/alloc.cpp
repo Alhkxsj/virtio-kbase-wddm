@@ -184,6 +184,7 @@ static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION*p){
   info.HintedBank.Value=0;
   info.AllocationPriority=al->primary?D3DDDI_ALLOCATIONPRIORITY_MAXIMUM:D3DDDI_ALLOCATIONPRIORITY_NORMAL;
   info.Flags.Value=0;info.Flags.CpuVisible=1;
+  info.Flags.AccessedPhysically=arena;
   info.Flags.ExplicitResidencyNotification=arena;
  }
  if(i==p->NumAllocations)return STATUS_SUCCESS;

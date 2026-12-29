@@ -74,6 +74,7 @@ struct Resource {
  VkbBoQueryPkt Query(u32 kind){
   VkbBoQueryPkt q{};q.hAllocation=alloc;
   dev.Escape(VKB_ESC_BO_QUERY,q);
+  printf("{\"kind\":%u,\"res\":%u,\"gpuVa\":\"0x%llx\",\"size\":%llu,\"offset\":%llu}\n",q.kind,q.resId,q.gpuVa,q.size,q.arenaOffset);
   Require(q.kind==kind&&q.gpuVa&&q.resId&&q.size==65536,"bo-query");return q;
  }
 };
@@ -138,7 +139,8 @@ static void Share(Device&a){
  if(WaitForSingleObject(pi.hProcess,30000)==WAIT_OBJECT_0)GetExitCodeProcess(pi.hProcess,&code);
  else {TerminateProcess(pi.hProcess,0);WaitForSingleObject(pi.hProcess,5000);}
  CloseHandle(pi.hProcess);
- Require(code>=2&&code!=a.info.ctxId&&code<0x80000000u,"child-context");
+ Require((code&0xffff0000u)==0x564b0000u,"child-open");
+ code&=0xffff;Require(code>=2&&code!=a.info.ctxId,"child-context");
  Require(r.Query(2).gpuVa==qa.gpuVa,"parent-after-close");
  printf("{\"child_context\":%lu,\"shared_res\":%u}\n",code,qa.resId);
 }
@@ -160,7 +162,7 @@ static int Child(Id adapter,const char* value,const char* expected){
  other.resource=o.hResource;other.alloc=i.hAllocation;
  auto qb=other.Query(2);
  Require(qb.resId==strtoul(expected,nullptr,10),"shared-res-id");
- return (int)b.info.ctxId;
+ Require(b.info.ctxId<=0xffff,"child-id");return (int)(0x564b0000u|b.info.ctxId);
  }catch(Failure){return 0;}
 }
 static int Run(Id adapter){
