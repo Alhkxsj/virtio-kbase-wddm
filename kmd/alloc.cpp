@@ -185,11 +185,14 @@ static void FreeAlloc(Adapter*a,VkbAlloc*al){
  for(auto dl=a->devices.Flink;dl!=&a->devices;dl=dl->Flink){
   auto dev=CONTAINING_RECORD(dl,VkbDevice,link);
   bool detached=false;
-  for(auto ol=dev->opens.Flink;ol!=&dev->opens;ol=ol->Flink){
+  for(auto ol=dev->opens.Flink;ol!=&dev->opens;){
    auto o=CONTAINING_RECORD(ol,VkbOpenAlloc,link);
+   ol=ol->Flink;
    if(o->alloc!=al)continue;
    if(!detached&&o->attached&&dev->ctxReady&&a->online&&!a->fault&&al->resId){Resource(dev,0x203,al->resId);detached=true;}
-   o->attached=false;o->gpuVa=0;o->alloc=nullptr;
+   // Query-only opens have no corresponding DxgkDdiCloseAllocation.
+   if(o->queryOnly){RemoveEntryList(&o->link);ExFreePool(o);}
+   else{o->attached=false;o->gpuVa=0;o->alloc=nullptr;}
   }
  }
  RemoveEntryList(&al->link);
@@ -342,6 +345,13 @@ static bool Attach(VkbOpenAlloc*o){
  o->attached=true;
  return true;
 }
+static VkbOpenAlloc* CreateOpen(VkbDevice*d,VkbAlloc*al,bool queryOnly){
+ auto o=(VkbOpenAlloc*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbOpenAlloc),'oBkV');
+ if(!o)return nullptr;
+ o->magic=kOpenAllocMagic;o->alloc=al;o->dev=d;o->token=NewToken();o->queryOnly=queryOnly;
+ InsertTailList(&d->opens,&o->link);
+ return o;
+}
 static NTSTATUS OpenAlloc(HANDLE h,const DXGKARG_OPENALLOCATION*p){
  if(!p)return STATUS_INVALID_PARAMETER;
  if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
@@ -356,12 +366,10 @@ static NTSTATUS OpenAlloc(HANDLE h,const DXGKARG_OPENALLOCATION*p){
   TraceReg(L"OpenFlags",p->Flags.Value);
   auto al=Lookup(d->a,item.hAllocation);
   if(!al)break;
-  auto o=(VkbOpenAlloc*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbOpenAlloc),'oBkV');
+  auto o=CreateOpen(d,al,false);
   if(!o)break;
-  o->magic=kOpenAllocMagic;o->alloc=al;o->dev=d;
-  InsertTailList(&d->opens,&o->link);
   if(al->ownerDev&&al->ownerDev!=d&&(al->kind!=VKB_ALLOC_SHARED_DMAHEAP||(d->ctxReady&&!Attach(o)))){ReleaseOpen(o);break;}
-  item.hDeviceSpecificAllocation=o->token=NewToken();
+  item.hDeviceSpecificAllocation=o->token;
  }
  if(i==p->NumAllocations)return STATUS_SUCCESS;
  while(i){
@@ -408,21 +416,41 @@ NTSTATUS QueryBo(VkbDevice*d,VkbBoQueryPkt*p){
  }
  return STATUS_INVALID_HANDLE;
 }
+static VkbOpenAlloc* FindOpen(VkbDevice*d,VkbAlloc*al){
+ for(auto l=d->opens.Flink;l!=&d->opens;l=l->Flink){
+  auto o=CONTAINING_RECORD(l,VkbOpenAlloc,link);
+  if(o->alloc==al)return o;
+ }
+ return nullptr;
+}
+static bool ProcessHoldsSurface(VkbDevice*d,VkbAlloc*al){
+ auto head=&d->a->devices;
+ for(auto l=head->Flink;l!=head;l=l->Flink){
+  auto dev=CONTAINING_RECORD(l,VkbDevice,link);
+  if(!dev->closing&&dev->ownerPid==d->ownerPid&&(dev==al->ownerDev||FindOpen(dev,al)))return true;
+ }
+ return false;
+}
 NTSTATUS QuerySurface(VkbDevice*d,VkbSurfacePkt*p){
  if(!p->hAllocation||p->reserved)return STATUS_INVALID_PARAMETER;
  auto al=Lookup(d->a,p->hAllocation);
  if(!al||!al->dxgiFormat||!al->resId)return STATUS_INVALID_HANDLE;
+ if(al->kind!=VKB_ALLOC_SHARED_DMAHEAP&&(al->ownerDev||!al->primary))return STATUS_ACCESS_DENIED;
  u64 va=0;
  if(al->ownerDev==d&&al->ownerCtx==d->ctxId)va=al->gpuVa;
  else{
-  for(auto l=d->opens.Flink;l!=&d->opens;l=l->Flink){
-   auto o=CONTAINING_RECORD(l,VkbOpenAlloc,link);
-   if(o->alloc!=al)continue;
-   // The OS can open a standard primary before CTX_INIT. Import it lazily.
-   if(!Attach(o))return STATUS_IO_DEVICE_ERROR;
-   va=o->gpuVa;
-   break;
+  // A sibling runtime device can hold the surface in a different host context.
+  auto o=FindOpen(d,al);
+  if(!o){
+   if(!ProcessHoldsSurface(d,al))return STATUS_ACCESS_DENIED;
+   o=CreateOpen(d,al,true);
+   if(!o)return STATUS_INSUFFICIENT_RESOURCES;
   }
+  if(!Attach(o)){
+   if(o->queryOnly)ReleaseOpen(o);
+   return STATUS_IO_DEVICE_ERROR;
+  }
+  va=o->gpuVa;
  }
  if(!va)return STATUS_ACCESS_DENIED;
  p->gpuVa=va;p->size=al->size;p->resId=al->resId;p->primary=al->primary;

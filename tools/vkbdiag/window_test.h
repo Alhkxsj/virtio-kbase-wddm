@@ -21,6 +21,7 @@ namespace runtime_probe {
 inline int windowTest(){
  TestWindow w;
  UINT frames=0;
+ const char* step="Setup";
  ComPtr<ID3D11Device> dev;
  ComPtr<ID3D11DeviceContext> ctx;
  auto check=[](HRESULT hr){if(hr!=S_OK)throw hr;};
@@ -72,26 +73,36 @@ inline int windowTest(){
   D3D11_VIEWPORT vp{0,0,320,240,0,1};
   ctx->RSSetViewports(1,&vp);
   for(;frames<5;++frames){
+   step="Clear";
    w.pump();
    const float blue[]={0,0,1,1};
    ctx->OMSetRenderTargets(1,view.GetAddressOf(),nullptr);
    ctx->ClearRenderTargetView(view.Get(),blue);
+   step="Draw";
    ctx->Draw(3,0);
+   check(dev->GetDeviceRemovedReason());
+   step="CopyResource";
    ctx->CopyResource(read.Get(),back.Get());
+   check(dev->GetDeviceRemovedReason());
    D3D11_MAPPED_SUBRESOURCE m{};
+   step="Map";
    check(ctx->Map(read.Get(),0,D3D11_MAP_READ,0,&m));
+   if(!m.pData){ctx->Unmap(read.Get(),0);throw E_FAIL;}
+   step="Readback";
    auto pixel=[&](UINT x,UINT y){return reinterpret_cast<const UINT*>(static_cast<const BYTE*>(m.pData)+y*m.RowPitch)[x];};
    bool ok=pixel(160,120)==0xff00ff00u&&pixel(2,2)==0xff0000ffu;
    ctx->Unmap(read.Get(),0);
    if(!ok)throw E_FAIL;
+   step="Present";
    check(chain->Present(0,0));
    check(dev->GetDeviceRemovedReason());
   }
  }catch(HRESULT hr){result=hr;}
+ if(result==S_OK)step="Done";
  bool umd=GetModuleHandleW(L"vkbase_d3d11.dll")!=nullptr;
  bool warp=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
- printf("{\"result\":\"0x%08lx\",\"presents\":%u,\"umdLoaded\":%s,\"warpLoaded\":%s}\n",
-        ULONG(result),frames,umd?"true":"false",warp?"true":"false");
+ printf("{\"result\":\"0x%08lx\",\"step\":\"%s\",\"presents\":%u,\"umdLoaded\":%s,\"warpLoaded\":%s}\n",
+        ULONG(result),step,frames,umd?"true":"false",warp?"true":"false");
  return result==S_OK&&frames==5&&umd&&!warp?0:1;
 }
 }

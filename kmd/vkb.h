@@ -43,7 +43,7 @@ struct VkbAlloc {
 };
 struct VkbOpenAlloc {
  HANDLE token;
- u32 magic; VkbAlloc* alloc; VkbDevice* dev; u64 gpuVa; bool attached;
+ u32 magic; VkbAlloc* alloc; VkbDevice* dev; u64 gpuVa; bool attached,queryOnly;
  LIST_ENTRY link;
 };
 struct PendingFence { u32 fenceId,node,engine; };
