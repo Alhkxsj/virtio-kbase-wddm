@@ -59,24 +59,29 @@ struct PowerLock {
 };
 static NTSTATUS Restart(PVOID ctx){
  auto a=(Adapter*)ctx;
- PowerLock power(a);DeviceLock guard(a);
- if(a->online)return STATUS_SUCCESS;
- a->fault=0;a->prefix=a->issued=a->seq=0;
- TraceReg(L"TraceStage",2);
- auto s=Pci(a);
- TraceReg(L"TracePci",(ULONG)s);
- if(NT_SUCCESS(s)){
-  TraceReg(L"TraceStage",3);
-  s=Init(a);
-  TraceReg(L"TraceInit",(ULONG)s);
+ PowerLock power(a);
+ NTSTATUS s=STATUS_SUCCESS;
+ {
+  DeviceLock guard(a);
+  if(a->online)return STATUS_SUCCESS;
+  a->fault=0;a->prefix=a->issued=a->seq=0;
+  TraceReg(L"TraceStage",2);
+  s=Pci(a);
+  TraceReg(L"TracePci",(ULONG)s);
+  if(NT_SUCCESS(s)){
+   TraceReg(L"TraceStage",3);
+   s=Init(a);
+   TraceReg(L"TraceInit",(ULONG)s);
+  }
+  if(NT_SUCCESS(s))s=StartWorker(a);
+  if(!NT_SUCCESS(s))Shutdown(a);
+  else{
+   InterlockedExchange(&a->online,1);
+   TraceReg(L"TraceStage",4);
+   TraceReg(L"TraceGpuId",a->info.gpu);
+  }
  }
- if(NT_SUCCESS(s))s=StartWorker(a);
- if(!NT_SUCCESS(s)){StopWorker(a);Shutdown(a);}
- else{
-  InterlockedExchange(&a->online,1);
-  TraceReg(L"TraceStage",4);
-  TraceReg(L"TraceGpuId",a->info.gpu);
- }
+ if(!NT_SUCCESS(s))StopWorker(a);
  return s;
 }
 static NTSTATUS Start(PVOID ctx,DXGK_START_INFO*,DXGKRNL_INTERFACE* dx,ULONG* v,ULONG* c){
@@ -154,7 +159,11 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    c->PreemptionCaps.ComputePreemptionGranularity=D3DKMDT_COMPUTE_PREEMPTION_NONE;
    c->FlipCaps.FlipOnVSyncMmIo=TRUE;
    c->MaxQueuedFlipOnVSync=1;
-   // GPU addresses are host imports, not WDDM page tables.
+   c->MemoryManagementCaps.VirtualAddressingSupported=1;
+   c->MemoryManagementCaps.GpuMmuSupported=1;
+   c->MemoryManagementCaps.SectionBackedPrimary=TRUE;
+   c->SchedulingCaps.MultiEngineAware=1;
+   c->SchedulingCaps.PreemptionAware=1;
    c->GpuEngineTopology.NbAsymetricProcessingNodes=1;
    c->SupportNonVGA=TRUE;
    TraceReg(L"TraceStage",41);
@@ -227,8 +236,30 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
   if(q->pOutputData&&q->OutputDataSize)RtlZeroMemory(q->pOutputData,q->OutputDataSize);
   return STATUS_SUCCESS;
  case DXGKQAITYPE_GPUMMUCAPS:
+  if(q->OutputDataSize<sizeof(DXGK_GPUMMUCAPS))return STATUS_BUFFER_TOO_SMALL;
+  {
+   auto c=(DXGK_GPUMMUCAPS*)q->pOutputData;*c={};
+   c->ExplicitPageTableInvalidation=1;
+   c->CacheCoherentMemorySupported=1;
+   c->ZeroInPteSupported=1;
+   c->PageTableUpdateMode=DXGK_PAGETABLEUPDATE_CPU_VIRTUAL;
+   c->VirtualAddressBitCount=48;
+   c->PageTableLevelCount=4;
+   return STATUS_SUCCESS;
+  }
  case DXGKQAITYPE_PAGETABLELEVELDESC:
-  return STATUS_NOT_SUPPORTED;
+  if(q->InputDataSize<sizeof(DXGK_QUERYPAGETABLELEVELDESCIN)||q->OutputDataSize<sizeof(DXGK_PAGE_TABLE_LEVEL_DESC))return STATUS_BUFFER_TOO_SMALL;
+  {
+   auto in=(const DXGK_QUERYPAGETABLELEVELDESCIN*)q->pInputData;
+   if(in->LevelIndex>=4)return STATUS_INVALID_PARAMETER;
+   auto d=(DXGK_PAGE_TABLE_LEVEL_DESC*)q->pOutputData;*d={};
+   d->PageTableIndexBitCount=9;
+   d->PageTableSegmentId=0;
+   d->PagingProcessPageTableSegmentId=0;
+   d->PageTableSizeInBytes=PAGE_SIZE;
+   d->PageTableAlignmentInBytes=PAGE_SIZE;
+   return STATUS_SUCCESS;
+  }
  default:
   TraceReg(L"TraceQaiUnsup",(ULONG)q->Type);
   return STATUS_NOT_SUPPORTED;
