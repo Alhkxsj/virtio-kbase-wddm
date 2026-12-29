@@ -434,7 +434,7 @@ static bool ProcessHoldsSurface(VkbDevice*d,VkbAlloc*al){
  return false;
 }
 NTSTATUS QuerySurface(VkbDevice*d,VkbSurfacePkt*p){
- if(!p->hAllocation||p->reserved)return STATUS_INVALID_PARAMETER;
+ if(!d||!p||!p->hAllocation||p->reserved)return STATUS_INVALID_PARAMETER;
  auto al=Lookup(d->a,p->hAllocation);
  if(!al||!al->dxgiFormat||!al->resId)return STATUS_INVALID_HANDLE;
  if(al->kind!=VKB_ALLOC_SHARED_DMAHEAP&&(al->ownerDev||!al->primary))return STATUS_ACCESS_DENIED;

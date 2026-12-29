@@ -162,6 +162,8 @@ void NotifyVsync(Adapter*a){
   a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyVsyncRoutine,a,0,&ret);
  }
 }
+static KSTART_ROUTINE WorkerMain;
+_Use_decl_annotations_
 static VOID WorkerMain(PVOID ctx){
  auto* a=(Adapter*)ctx;
  for(;;){
