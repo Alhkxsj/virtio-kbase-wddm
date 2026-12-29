@@ -93,6 +93,17 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
    return rsp->type==expect;
   }
  }
+ {
+  ULONG tType=h->type,tCtx=h->ctx,tAvail=q.avail,tUsed=q.used;
+  ULONG tRingUsed=*(volatile USHORT*)(p+8194);
+  ULONG tCmd=(h->type==0x207&&bytes>=sizeof(Pair)+sizeof(Cmd))?((const Cmd*)(p+12288+sizeof(Pair)))->cmd:0xffffffffu;
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutType",REG_DWORD,&tType,sizeof(tType));
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutCtx",REG_DWORD,&tCtx,sizeof(tCtx));
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutCmd",REG_DWORD,&tCmd,sizeof(tCmd));
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutAvail",REG_DWORD,&tAvail,sizeof(tAvail));
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutUsed",REG_DWORD,&tUsed,sizeof(tUsed));
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutRingUsed",REG_DWORD,&tRingUsed,sizeof(tRingUsed));
+ }
  InterlockedExchange(&a->fault,1);return false;
 }
 bool TransferCursor(Adapter*a,void* req,ULONG bytes){
