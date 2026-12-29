@@ -201,7 +201,7 @@ static NTSTATUS DestroyAlloc(HANDLE ctx,const DXGKARG_DESTROYALLOCATION*p){
  }
  return STATUS_SUCCESS;
 }
-static VkbAlloc* Lookup(Adapter*a,HANDLE h){
+static VkbAlloc* Lookup(Adapter*a,D3DKMT_HANDLE h){
  DXGKARGCB_GETHANDLEDATA g{};
  g.hObject=h;g.Type=DXGK_HANDLE_ALLOCATION;
  return Allocation(a->dx.DxgkCbGetHandleData(&g));
@@ -256,7 +256,7 @@ static NTSTATUS CloseAlloc(HANDLE h,const DXGKARG_CLOSEALLOCATION*p){
 }
 NTSTATUS QueryBo(VkbDevice*d,VkbBoQueryPkt*p){
  if(!p->hAllocation&&!p->resId)return STATUS_INVALID_PARAMETER;
- auto target=p->hAllocation?Lookup(d->a,(HANDLE)(ULONG_PTR)p->hAllocation):nullptr;
+ auto target=p->hAllocation?Lookup(d->a,p->hAllocation):nullptr;
  if(p->hAllocation&&!target)return STATUS_INVALID_HANDLE;
  auto matches=[&](VkbAlloc*al){return target?target==al:al->resId==p->resId;};
  auto report=[&](VkbAlloc*al,u64 va){

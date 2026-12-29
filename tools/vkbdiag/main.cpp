@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cstdlib>
 #include "../../include/vkb_abi.h"
+#include "phase2.h"
 static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
  char* end=nullptr;
  unsigned long v=strtoul(s,&end,10);
@@ -17,7 +18,8 @@ int main(int argc,char** argv){
   puts("{\"abi\":1,\"passed\":true}");return 0;
  }
  Packet p{};p.h.size=sizeof p;p.h.major=1;
- if(argc==2&&!strcmp(argv[1],"--info"))p.h.op=VKB_ESC_QUERY_INFO;
+ bool phaseTest=argc==2&&!strcmp(argv[1],"--phase2-test");
+ if(phaseTest||(argc==2&&!strcmp(argv[1],"--info")))p.h.op=VKB_ESC_QUERY_INFO;
  else if(argc==2&&!strcmp(argv[1],"--arena-probe"))p.h.op=VKB_ESC_PROBE_ARENA;
  else if(argc==3&&!strcmp(argv[1],"--nop-bench")){
   if(!ParseCount(argv[2],100000,&p.count))return 2;
@@ -46,17 +48,18 @@ int main(int argc,char** argv){
   q.hAdapter=a.hAdapter;q.Type=KMTQAITYPE_ADAPTERADDRESS;q.pPrivateDriverData=&addr;q.PrivateDriverDataSize=sizeof addr;
   D3DKMT_ESCAPE e{};e.hAdapter=a.hAdapter;e.Type=D3DKMT_ESCAPE_DRIVERPRIVATE;
   e.pPrivateDriverData=&p;e.PrivateDriverDataSize=sizeof p;
-  if(rc&&D3DKMTQueryAdapterInfo(&q)>=0&&D3DKMTEscape(&e)>=0&&p.capset==6){
+  if(rc==5&&D3DKMTQueryAdapterInfo(&q)>=0&&D3DKMTEscape(&e)>=0&&p.capset==6){
+   if(phaseTest)rc=phase2::Run(a.hAdapter);else{
    printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%llu,%llu,%llu],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%llx\"}\n",
     a.AdapterLuid.HighPart,a.AdapterLuid.LowPart,
     p.subVendor,p.subSystem,p.width,p.height,
     p.bar[0],p.bar[1],p.bar[2],p.queues[0],p.queues[1],
     p.gpu,p.caps,p.capset,p.props,p.completed,
     p.scanoutResId,p.activePrimaryResId,(unsigned long long)p.scanoutVa);
-   rc=0;
+   rc=0;}
   }
   D3DKMT_CLOSEADAPTER close{a.hAdapter};D3DKMTCloseAdapter(&close);
  }
- if(rc)puts("{\"error\":\"no matching adapter or diagnostic failed\"}");
+ if(rc==5)puts("{\"error\":\"no matching adapter or diagnostic failed\"}");
  return rc;
 }
