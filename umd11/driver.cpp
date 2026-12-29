@@ -250,9 +250,10 @@ HRESULT APIENTRY versions(A,UINT* n,UINT64* v){
  v[0]=D3D11_1_DDI_SUPPORTED;v[1]=D3D11_0_DDI_SUPPORTED;return S_OK;
 }
 template<class T> HRESULT openAdapter(D3D10DDIARG_OPENADAPTER* p,T* f){
- if(!f)return E_INVALIDARG;
- auto a=new(std::nothrow) Adapter{p->hRTAdapter.handle};
+ if(!p||!f)return E_INVALIDARG;
+ auto a=new(std::nothrow) Adapter;
  if(!a)return E_OUTOFMEMORY;
+ a->rt=p->hRTAdapter.handle;
  p->hAdapter.pDrvPrivate=a;
  f->pfnCalcPrivateDeviceSize=[](A,const D3D10DDIARG_CALCPRIVATEDEVICESIZE*){return sizeof(Device);};
  f->pfnCreateDevice=makeDevice;
