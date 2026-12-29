@@ -55,17 +55,28 @@ static NTSTATUS SysDisplayEnable(PVOID,D3DDDI_VIDEO_PRESENT_TARGET_ID,PDXGKARG_S
 static VOID SysDisplayWrite(PVOID,PVOID,UINT,UINT,UINT,UINT,UINT){}
 static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
  auto a=(Adapter*)ctx;
+ TraceReg(L"TraceQaiLast",(ULONG)q->Type);
  switch(q->Type){
  case DXGKQAITYPE_UMDRIVERPRIVATE:
   if(q->pOutputData&&q->OutputDataSize)RtlZeroMemory(q->pOutputData,q->OutputDataSize);
   return STATUS_SUCCESS;
  case DXGKQAITYPE_DRIVERCAPS:
-  if(q->OutputDataSize<sizeof(DXGK_DRIVERCAPS))return STATUS_BUFFER_TOO_SMALL;
+  if(!q->pOutputData||q->OutputDataSize<offsetof(DXGK_DRIVERCAPS,SupportNonVGA)+sizeof(BOOLEAN))return STATUS_BUFFER_TOO_SMALL;
   {
-   auto c=(DXGK_DRIVERCAPS*)q->pOutputData;*c={};
+   auto c=(DXGK_DRIVERCAPS*)q->pOutputData;
+   RtlZeroMemory(c,q->OutputDataSize);
    c->WDDMVersion=DXGKDDI_WDDMv2_2;
-   c->GpuEngineTopology.NbAsymetricProcessingNodes=1;
    c->HighestAcceptableAddress.QuadPart=MAXLONGLONG;
+   c->PreemptionCaps.GraphicsPreemptionGranularity=D3DKMDT_GRAPHICS_PREEMPTION_NONE;
+   c->PreemptionCaps.ComputePreemptionGranularity=D3DKMDT_COMPUTE_PREEMPTION_NONE;
+   c->FlipCaps.FlipOnVSyncMmIo=TRUE;
+   c->MaxQueuedFlipOnVSync=1;
+   c->MemoryManagementCaps.SectionBackedPrimary=TRUE;
+   c->SchedulingCaps.MultiEngineAware=1;
+   c->SchedulingCaps.PreemptionAware=1;
+   c->GpuEngineTopology.NbAsymetricProcessingNodes=1;
+   c->SupportNonVGA=TRUE;
+   TraceReg(L"TraceStage",41);
    return STATUS_SUCCESS;
   }
  case DXGKQAITYPE_QUERYSEGMENT3:
@@ -96,13 +107,14 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    return STATUS_SUCCESS;
   }
  case DXGKQAITYPE_DISPLAY_DRIVERCAPS_EXTENSION:
-  if(q->OutputDataSize<sizeof(DXGK_DISPLAY_DRIVERCAPS_EXTENSION))return STATUS_BUFFER_TOO_SMALL;
-  RtlZeroMemory(q->pOutputData,sizeof(DXGK_DISPLAY_DRIVERCAPS_EXTENSION));
+  if(!q->pOutputData||!q->OutputDataSize)return STATUS_BUFFER_TOO_SMALL;
+  RtlZeroMemory(q->pOutputData,q->OutputDataSize);
   return STATUS_SUCCESS;
  case DXGKQAITYPE_PHYSICALADAPTERCAPS:
-  if(q->OutputDataSize<sizeof(DXGK_PHYSICALADAPTERCAPS))return STATUS_BUFFER_TOO_SMALL;
+  if(!q->pOutputData||q->OutputDataSize<offsetof(DXGK_PHYSICALADAPTERCAPS,DxgkPhysicalAdapterHandle)+sizeof(HANDLE))return STATUS_BUFFER_TOO_SMALL;
   {
-   auto c=(DXGK_PHYSICALADAPTERCAPS*)q->pOutputData;*c={};
+   auto c=(DXGK_PHYSICALADAPTERCAPS*)q->pOutputData;
+   RtlZeroMemory(c,q->OutputDataSize);
    c->NumExecutionNodes=1;c->PagingNodeIndex=0;c->DxgkPhysicalAdapterHandle=a->dx.DeviceHandle;
    return STATUS_SUCCESS;
   }
