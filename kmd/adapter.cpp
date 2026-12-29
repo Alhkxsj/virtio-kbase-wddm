@@ -27,7 +27,7 @@ DevicePin::DevicePin(HANDLE h):a(nullptr){
  KeAcquireSpinLock(&registryLock,&old);
  for(auto l=registry.Flink;l!=&registry;l=l->Flink){
   auto d=CONTAINING_RECORD(l,VkbDevice,registry);
-  if(d==h){
+  if(d->token==h){
    if(ExAcquireRundownProtection(&d->a->users))a=d->a;
    break;
   }
@@ -37,7 +37,7 @@ DevicePin::DevicePin(HANDLE h):a(nullptr){
 VkbDevice* DevicePin::resolve(HANDLE h){
  for(auto l=a->devices.Flink;l!=&a->devices;l=l->Flink){
   auto d=CONTAINING_RECORD(l,VkbDevice,link);
-  if(d==h&&!d->closing)return d;
+  if(d->token==h&&!d->closing)return d;
  }
  return nullptr;
 }
@@ -109,7 +109,6 @@ static NTSTATUS Remove(PVOID ctx){
 }
 static NTSTATUS Power(PVOID ctx,ULONG uid,DEVICE_POWER_STATE state,POWER_ACTION){
  if(uid!=DISPLAY_ADAPTER_HW_ID)return STATUS_SUCCESS;
- auto a=(Adapter*)ctx;
  if(state==PowerDeviceD0)return Restart(ctx);
  return Stop(ctx);
 }
@@ -241,7 +240,7 @@ VkbDevice* FindDevice(Adapter*a,HANDLE handle,u32 id){
  for(auto l=a->devices.Flink;l!=&a->devices;l=l->Flink){
   auto d=CONTAINING_RECORD(l,VkbDevice,link);
   if(!d->closing&&d->ownerPid==PsGetCurrentProcessId()&&
-     (handle?d==handle:(id>=2&&d->ctxReady&&d->ctxId==id)))return d;
+     (handle?d->token==handle:(id>=2&&d->ctxReady&&d->ctxId==id)))return d;
  }
  return nullptr;
 }
@@ -255,8 +254,10 @@ void DropDevice(VkbDevice*d){
 }
 static NTSTATUS CreateDev(HANDLE ctx,DXGKARG_CREATEDEVICE*p){
  if(!p)return STATUS_INVALID_PARAMETER;
+ AdapterPin lifetime((Adapter*)ctx);if(!lifetime.a)return STATUS_DELETE_PENDING;
  auto d=(VkbDevice*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbDevice),'dBkV');
  if(!d)return STATUS_INSUFFICIENT_RESOURCES;
+ d->token=NewToken();
  d->a=(Adapter*)ctx;d->refCount=1;d->magic=kDeviceMagic;
  d->ownerPid=p->hKmdProcess?((VkbProcess*)p->hKmdProcess)->pid:PsGetCurrentProcessId();
  InitializeListHead(&d->opens);
@@ -266,7 +267,7 @@ static NTSTATUS CreateDev(HANDLE ctx,DXGKARG_CREATEDEVICE*p){
  KeAcquireSpinLock(&registryLock,&old);
  InsertTailList(&registry,&d->registry);
  KeReleaseSpinLock(&registryLock,old);
- p->hDevice=d;return STATUS_SUCCESS;
+ p->hDevice=d->token;return STATUS_SUCCESS;
 }
 static NTSTATUS DestroyDev(HANDLE h){
  if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;

@@ -142,7 +142,7 @@ static bool Bind(VkbAlloc*al,u64 offset){
 }
 // Tokens survive deferred flips without retaining a pool pointer (ABA).
 static volatile LONG64 serial;
-static HANDLE Token(){return (HANDLE)(ULONG_PTR(InterlockedIncrement64(&serial))<<3);}
+HANDLE NewToken(){return (HANDLE)(ULONG_PTR(InterlockedIncrement64(&serial))<<3);}
 static VkbOpenAlloc* OpenByToken(VkbDevice*d,HANDLE h){
  for(auto l=d->opens.Flink;l!=&d->opens;l=l->Flink){
   auto o=CONTAINING_RECORD(l,VkbOpenAlloc,link);
@@ -165,6 +165,7 @@ VkbAlloc* Allocation(Adapter*a,HANDLE h){
  return nullptr;
 }
 NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
+ AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
  auto& n=p->NotifyResidency;
  if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
  DeviceLock guard(a);
@@ -204,9 +205,12 @@ void FreeAll(Adapter*a){
  while(!IsListEmpty(&a->allocations))FreeAlloc(a,CONTAINING_RECORD(a->allocations.Flink,VkbAlloc,link));
 }
 static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION*p){
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+ AdapterPin lifetime((Adapter*)ctx);if(!lifetime.a)return STATUS_DELETE_PENDING;
  if(!p||!p->NumAllocations||!p->pAllocationInfo)return STATUS_INVALID_PARAMETER;
  auto a=(Adapter*)ctx;
  DeviceLock guard(a);
+ if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
  NTSTATUS error=STATUS_INSUFFICIENT_RESOURCES;
  UINT i=0;
  for(;i<p->NumAllocations;i++){
@@ -260,7 +264,7 @@ static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION*p){
   if((!d&&al->primary&&!CreateDmaHeapScanout(a,al))||
      (al->kind==VKB_ALLOC_SHARED_DMAHEAP&&!Bind(al,0))){FreeAlloc(a,al);break;}
   bool arena=priv.kind==VKB_ALLOC_ARENA_BO;
-  info.hAllocation=al->token=Token();info.Size=al->size;info.Alignment=PAGE_SIZE;
+  info.hAllocation=al->token=NewToken();info.Size=al->size;info.Alignment=PAGE_SIZE;
   info.SupportedReadSegmentSet=info.SupportedWriteSegmentSet=arena?2:1;
   info.EvictionSegmentSet=0;info.PreferredSegment.Value=arena?2:1;
   info.HintedBank.Value=0;
@@ -276,6 +280,8 @@ static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION*p){
  return error;
 }
 static NTSTATUS DestroyAlloc(HANDLE ctx,const DXGKARG_DESTROYALLOCATION*p){
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+ AdapterPin lifetime((Adapter*)ctx);if(!lifetime.a)return STATUS_DELETE_PENDING;
  if(!p)return STATUS_INVALID_PARAMETER;
  auto a=(Adapter*)ctx;DeviceLock guard(a);
  for(UINT i=0;i<p->NumAllocations;i++){
@@ -359,7 +365,7 @@ static NTSTATUS OpenAlloc(HANDLE h,const DXGKARG_OPENALLOCATION*p){
   o->magic=kOpenAllocMagic;o->alloc=al;o->dev=d;
   InsertTailList(&d->opens,&o->link);
   if(al->ownerDev&&al->ownerDev!=d&&(al->kind!=VKB_ALLOC_SHARED_DMAHEAP||(d->ctxReady&&!Attach(o)))){ReleaseOpen(o);break;}
-  item.hDeviceSpecificAllocation=o->token=Token();
+  item.hDeviceSpecificAllocation=o->token=NewToken();
  }
  if(i==p->NumAllocations)return STATUS_SUCCESS;
  while(i){
@@ -425,6 +431,8 @@ NTSTATUS QuerySurface(VkbDevice*d,VkbSurfacePkt*p){
  return STATUS_SUCCESS;
 }
 static NTSTATUS DescribeAlloc(HANDLE ctx,DXGKARG_DESCRIBEALLOCATION* p){
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+ AdapterPin lifetime((Adapter*)ctx);if(!lifetime.a)return STATUS_DELETE_PENDING;
  if(!p||!p->hAllocation)return STATUS_INVALID_PARAMETER;
  if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
  auto a=(Adapter*)ctx;DeviceLock guard(a);

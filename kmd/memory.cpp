@@ -3,6 +3,7 @@
 static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
  if(KeGetCurrentIrql()!=PASSIVE_LEVEL||!e||e->PrivateDriverDataSize<sizeof(VkbHeader)||!e->pPrivateDriverData)return STATUS_INVALID_PARAMETER;
  auto a=(Adapter*)ctx;
+ AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
  auto p=(Packet*)e->pPrivateDriverData;
  if(((VkbHeader*)p)->op>=VKB_ESC_CTX_INIT)return Phase2(a,e);
  if(e->PrivateDriverDataSize!=sizeof(Packet))return STATUS_INVALID_PARAMETER;

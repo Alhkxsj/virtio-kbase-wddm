@@ -175,12 +175,14 @@ static VOID WorkerMain(PVOID ctx){
   }
   if(shown)NotifyVsync(a);
  }
+ KeSetEvent(&a->workerExited,IO_NO_INCREMENT,FALSE);
  PsTerminateSystemThread(STATUS_SUCCESS);
 }
 NTSTATUS StartWorker(Adapter*a){
  if(a->workerObj)return STATUS_SUCCESS;
  InterlockedExchange(&a->workerStop,0);
  KeClearEvent(&a->flipEvent);
+ KeInitializeEvent(&a->workerExited,NotificationEvent,FALSE);
  HANDLE hThread=nullptr;
  auto s=PsCreateSystemThread(&hThread,THREAD_ALL_ACCESS,nullptr,nullptr,nullptr,WorkerMain,a);
  if(!NT_SUCCESS(s))return s;
@@ -188,7 +190,7 @@ NTSTATUS StartWorker(Adapter*a){
  if(!NT_SUCCESS(s)){
   InterlockedExchange(&a->workerStop,1);
   KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);
-  ZwWaitForSingleObject(hThread,FALSE,nullptr);
+  KeWaitForSingleObject(&a->workerExited,Executive,KernelMode,FALSE,nullptr);
  }
  ZwClose(hThread);
  return s;

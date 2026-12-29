@@ -17,6 +17,7 @@ constexpr u64 kArenaBase=4ULL<<20;
 struct Adapter;
 struct VkbProcess { HANDLE pid; };
 struct VkbDevice {
+ HANDLE token;
  u32 magic; Adapter* a; HANDLE ownerPid;
  u32 ctxId,shmemSlot,shmemResId;
  u64 shmemOff,arenaGpuVa;
@@ -68,7 +69,7 @@ struct Adapter {
  VkbAlloc* activePrimary;
  PVOID volatile pendingFlip;
  volatile LONG flipPending,workerStop,vsyncEnabled;
- KEVENT flipEvent;
+ KEVENT flipEvent,workerExited;
  PVOID workerObj;
 };
 inline USHORT Read16(PUCHAR p){return READ_REGISTER_USHORT((PUSHORT)p);}
@@ -119,6 +120,12 @@ struct DevicePin {
  explicit DevicePin(HANDLE);
  ~DevicePin(){if(a)ExReleaseRundownProtection(&a->users);}
  VkbDevice* resolve(HANDLE);
+};
+HANDLE NewToken();
+struct AdapterPin {
+ Adapter* a;
+ explicit AdapterPin(Adapter* p):a(ExAcquireRundownProtection(&p->users)?p:nullptr){}
+ ~AdapterPin(){if(a)ExReleaseRundownProtection(&a->users);}
 };
 void FreeAll(Adapter*);
 VkbDevice* FindDevice(Adapter*,HANDLE,u32);
