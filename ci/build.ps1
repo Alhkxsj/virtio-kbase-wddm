@@ -22,7 +22,9 @@ if(!(Test-Path "$km/dispmprt.h") -or !(Test-Path "$lib/displib.lib") -or !(Test-
  $wdk=(Get-ChildItem out/kits -Recurse -Filter infverif.exe|Where-Object FullName -Match 'x64[\\/]infverif'|Select-Object -First 1).DirectoryName
 }
 $inc="$kit/Include/$ver/shared"
-foreach($f in "$km/dispmprt.h","$km/d3dkmddi.h","$lib/displib.lib","$wdk/InfVerif.exe","$bin/signtool.exe"){if(!(Test-Path $f)){throw "Missing $f"}}
+Get-ChildItem "$km/..","$kit/Include/$ver" -Recurse -Filter d3dkmddi.h | Select-Object -ExpandProperty FullName
+Write-Host "$lib $wdk"
+foreach($f in "$km/dispmprt.h","$lib/displib.lib","$wdk/InfVerif.exe","$bin/signtool.exe"){if(!(Test-Path $f)){throw "Missing $f"}}
 $cat=(Get-ChildItem $wdk,$bin,"$kit/bin/$ver/x86","$root/out/kits" -Filter Inf2Cat.exe -Recurse -ErrorAction SilentlyContinue|Select-Object -First 1).FullName
 if(!$cat){throw 'Inf2Cat missing'}
 $dir="$root/out/$Config"

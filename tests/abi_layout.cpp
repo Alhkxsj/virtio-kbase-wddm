@@ -13,6 +13,6 @@ SAME(Props,vkbase_ccmd_get_props_req,guest_caps);
 SAME(Reply,vkbase_ccmd_get_props_rsp,blob_size);
 SAME(Blob,virtio_gpu_resource_create_blob,blob_id);
 SAME(Map,virtio_gpu_resource_map_blob,offset);
-static_assert(VIRTGPU_DRM_CONTEXT_KBASE==6 && VKBASE_CCMD_GET_PROPS==1 && VKBASE_CCMD_NOP==0);
+static_assert(VIRTGPU_DRM_CONTEXT_KBASE==6 && VKBASE_CCMD_GET_PROPS==1 && VKBASE_CCMD_NOP==0 && VKBASE_REQUIRED_CAPS==0xeb);
 #endif
 int main(){return Golden()?0:1;}

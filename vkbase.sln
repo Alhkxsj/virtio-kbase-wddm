@@ -1,0 +1,20 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "vkbase_kmd", "kmd\vkbase_kmd.vcxproj", "{9B008234-4DBF-423A-8B01-8A34181C0860}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "vkbdiag", "tools\vkbdiag\vkbdiag.vcxproj", "{9B008234-4DBF-423A-8B01-8A34181C0861}"
+EndProject
+Global
+ GlobalSection(SolutionConfigurationPlatforms) = preSolution
+  Debug|ARM64 = Debug|ARM64
+  Release|ARM64 = Release|ARM64
+ EndGlobalSection
+ GlobalSection(ProjectConfigurationPlatforms) = postSolution
+  {9B008234-4DBF-423A-8B01-8A34181C0860}.Debug|ARM64.ActiveCfg = Debug|ARM64
+  {9B008234-4DBF-423A-8B01-8A34181C0860}.Debug|ARM64.Build.0 = Debug|ARM64
+  {9B008234-4DBF-423A-8B01-8A34181C0860}.Release|ARM64.ActiveCfg = Release|ARM64
+  {9B008234-4DBF-423A-8B01-8A34181C0860}.Release|ARM64.Build.0 = Release|ARM64
+  {9B008234-4DBF-423A-8B01-8A34181C0861}.Debug|ARM64.ActiveCfg = Debug|ARM64
+  {9B008234-4DBF-423A-8B01-8A34181C0861}.Release|ARM64.ActiveCfg = Release|ARM64
+ EndGlobalSection
+EndGlobal

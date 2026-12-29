@@ -6,7 +6,7 @@ static bool Properties(Adapter*a,u32 offset){
  auto rsp=(volatile Reply*)(p+sizeof(Shared)+offset);
  rsp->len=4096;rsp->ret=-1;
  Submit cmd{};cmd.prefix.h.type=0x207;cmd.prefix.h.ctx=1;cmd.prefix.a=24;
- cmd.request={{1,24,++a->seq,offset},4000,0};
+ cmd.request={{1,24,++a->seq,offset},4000,0xeb};
  KeMemoryBarrier();
  if(!Transfer(a,&cmd,sizeof cmd,0x1100))return false;
  KeMemoryBarrier();
