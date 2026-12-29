@@ -137,9 +137,7 @@ static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION* p){
   info.SupportedReadSegmentSet=1;
   info.SupportedWriteSegmentSet=1;
   info.EvictionSegmentSet=0;
-  info.PreferredSegment.Value=0;
-  info.PreferredSegment.SegmentId=1;
-  info.PreferredSegment.Direction=0;
+  info.PreferredSegment.Value=1;
   info.HintedBank.Value=0;
   info.AllocationPriority=al->primary?D3DDDI_ALLOCATIONPRIORITY_MAXIMUM:D3DDDI_ALLOCATIONPRIORITY_NORMAL;
   info.Flags.Value=0;
@@ -178,7 +176,7 @@ static NTSTATUS DescribeAlloc(HANDLE,DXGKARG_DESCRIBEALLOCATION* p){
 static NTSTATUS OpenAlloc(HANDLE,const DXGKARG_OPENALLOCATION* p){
  if(!p)return STATUS_INVALID_PARAMETER;
  for(UINT i=0;i<p->NumAllocations;i++){
-  p->pOpenAllocation[i].hDeviceSpecificAllocation=p->pOpenAllocation[i].hAllocation;
+  p->pOpenAllocation[i].hDeviceSpecificAllocation=(HANDLE)(ULONG_PTR)p->pOpenAllocation[i].hAllocation;
  }
  return STATUS_SUCCESS;
 }
