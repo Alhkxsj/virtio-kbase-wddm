@@ -72,6 +72,8 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    c->PreemptionCaps.ComputePreemptionGranularity=D3DKMDT_COMPUTE_PREEMPTION_NONE;
    c->FlipCaps.FlipOnVSyncMmIo=TRUE;
    c->MaxQueuedFlipOnVSync=1;
+   c->MemoryManagementCaps.VirtualAddressingSupported=1;
+   c->MemoryManagementCaps.GpuMmuSupported=1;
    c->MemoryManagementCaps.SectionBackedPrimary=TRUE;
    c->SchedulingCaps.MultiEngineAware=1;
    c->SchedulingCaps.PreemptionAware=1;
@@ -84,11 +86,9 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
   if(q->OutputDataSize<sizeof(DXGK_QUERYSEGMENTOUT3))return STATUS_BUFFER_TOO_SMALL;
   {
    auto o=(DXGK_QUERYSEGMENTOUT3*)q->pOutputData;
-   if(o->pSegmentDescriptor&&o->NbSegment>=1){
-    auto& s=o->pSegmentDescriptor[0];s={};
-    s.Flags.Aperture=1;s.Flags.CpuVisible=1;
-    s.Size=64u<<20;s.CommitLimit=64u<<20;
-   }
+   if(!o->pSegmentDescriptor||o->NbSegment==0){o->NbSegment=1;return STATUS_SUCCESS;}
+   auto& s=o->pSegmentDescriptor[0];s={};
+   s.Flags.Aperture=1;s.Size=64u<<20;s.CommitLimit=64u<<20;
    o->NbSegment=1;
    o->PagingBufferSegmentId=0;o->PagingBufferSize=10*PAGE_SIZE;o->PagingBufferPrivateDataSize=64;
    return STATUS_SUCCESS;
@@ -97,13 +97,12 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
   if(q->OutputDataSize<sizeof(DXGK_QUERYSEGMENTOUT4))return STATUS_BUFFER_TOO_SMALL;
   {
    auto o=(DXGK_QUERYSEGMENTOUT4*)q->pOutputData;
-   if(o->pSegmentDescriptor&&o->NbSegment>=1){
-    auto& s=*(DXGK_SEGMENTDESCRIPTOR4*)o->pSegmentDescriptor;s={};
-    s.Flags.Aperture=1;s.Flags.CpuVisible=1;
-    s.Size=64u<<20;s.CommitLimit=64u<<20;
-   }
+   if(!o->pSegmentDescriptor||o->NbSegment==0){o->NbSegment=1;return STATUS_SUCCESS;}
+   if(o->SegmentDescriptorStride<sizeof(DXGK_SEGMENTDESCRIPTOR4))return STATUS_INVALID_PARAMETER;
+   RtlZeroMemory(o->pSegmentDescriptor,o->SegmentDescriptorStride);
+   auto& s=*(DXGK_SEGMENTDESCRIPTOR4*)o->pSegmentDescriptor;
+   s.Flags.Aperture=1;s.Size=64u<<20;s.CommitLimit=64u<<20;
    o->NbSegment=1;
-   o->SegmentDescriptorStride=sizeof(DXGK_SEGMENTDESCRIPTOR4);
    o->PagingBufferSegmentId=0;o->PagingBufferSize=10*PAGE_SIZE;o->PagingBufferPrivateDataSize=64;
    return STATUS_SUCCESS;
   }
@@ -120,8 +119,8 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    return STATUS_SUCCESS;
   }
  case DXGKQAITYPE_HISTORYBUFFERPRECISION:
-  if(q->OutputDataSize<sizeof(UINT))return STATUS_BUFFER_TOO_SMALL;
-  *(UINT*)q->pOutputData=sizeof(UINT64);
+  if(q->OutputDataSize<sizeof(DXGKARG_HISTORYBUFFERPRECISION))return STATUS_BUFFER_TOO_SMALL;
+  ((DXGKARG_HISTORYBUFFERPRECISION*)q->pOutputData)->PrecisionBits=64;
   return STATUS_SUCCESS;
  case DXGKQAITYPE_WDDMDEVICECAPS:
   if(q->OutputDataSize<sizeof(DXGK_WDDMDEVICECAPS))return STATUS_BUFFER_TOO_SMALL;
@@ -133,6 +132,32 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
  case DXGKQAITYPE_64BITONLYCAPS:
   if(q->pOutputData&&q->OutputDataSize)RtlZeroMemory(q->pOutputData,q->OutputDataSize);
   return STATUS_SUCCESS;
+ case DXGKQAITYPE_GPUMMUCAPS:
+  if(q->OutputDataSize<sizeof(DXGK_GPUMMUCAPS))return STATUS_BUFFER_TOO_SMALL;
+  {
+   // Phase 1a VidMm paging-process bookkeeping only; Phase 2 wires real Mali VA bind/unbind.
+   auto c=(DXGK_GPUMMUCAPS*)q->pOutputData;*c={};
+   c->ExplicitPageTableInvalidation=1;
+   c->CacheCoherentMemorySupported=1;
+   c->ZeroInPteSupported=1;
+   c->PageTableUpdateMode=DXGK_PAGETABLEUPDATE_CPU_VIRTUAL;
+   c->VirtualAddressBitCount=48;
+   c->PageTableLevelCount=4;
+   return STATUS_SUCCESS;
+  }
+ case DXGKQAITYPE_PAGETABLELEVELDESC:
+  if(q->InputDataSize<sizeof(DXGK_QUERYPAGETABLELEVELDESCIN)||q->OutputDataSize<sizeof(DXGK_PAGE_TABLE_LEVEL_DESC))return STATUS_BUFFER_TOO_SMALL;
+  {
+   auto in=(const DXGK_QUERYPAGETABLELEVELDESCIN*)q->pInputData;
+   if(in->LevelIndex>=4)return STATUS_INVALID_PARAMETER;
+   auto d=(DXGK_PAGE_TABLE_LEVEL_DESC*)q->pOutputData;*d={};
+   d->PageTableIndexBitCount=9;
+   d->PageTableSegmentId=0;
+   d->PagingProcessPageTableSegmentId=0;
+   d->PageTableSizeInBytes=PAGE_SIZE;
+   d->PageTableAlignmentInBytes=PAGE_SIZE;
+   return STATUS_SUCCESS;
+  }
  default:
   TraceReg(L"TraceQaiUnsup",(ULONG)q->Type);
   return STATUS_NOT_SUPPORTED;
@@ -178,6 +203,13 @@ static NTSTATUS QueryFence(HANDLE ctx,DXGKARG_QUERYCURRENTFENCE* fence){
  fence->CurrentFence=(UINT)((Adapter*)ctx)->prefix;
  return STATUS_SUCCESS;
 }
+static VOID SetRootPt(HANDLE,const DXGKARG_SETROOTPAGETABLE*){}
+static SIZE_T GetRootPtSize(HANDLE,DXGKARG_GETROOTPAGETABLESIZE* p){
+ SIZE_T bytes=((SIZE_T)p->NumberOfPte*8+PAGE_SIZE-1)&~(SIZE_T)(PAGE_SIZE-1);
+ if(!bytes)bytes=PAGE_SIZE;
+ p->NumberOfPte=(UINT)(bytes/8);
+ return bytes;
+}
 void InstallAdapter(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiAddDevice=Add;d.DxgkDdiStartDevice=Start;d.DxgkDdiStopDevice=Stop;
  d.DxgkDdiStopDeviceAndReleasePostDisplayOwnership=StopAndRelease;
@@ -188,6 +220,8 @@ void InstallAdapter(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiCreateDevice=CreateDev;d.DxgkDdiDestroyDevice=DestroyDev;
  d.DxgkDdiCreateContext=CreateCtx;d.DxgkDdiDestroyContext=DestroyCtx;
  d.DxgkDdiQueryCurrentFence=QueryFence;
+ d.DxgkDdiSetRootPageTable=SetRootPt;
+ d.DxgkDdiGetRootPageTableSize=GetRootPtSize;
  d.DxgkDdiResetFromTimeout=[](HANDLE h)->NTSTATUS{InterlockedExchange(&((Adapter*)h)->fault,1);return Stop(h);};
  d.DxgkDdiRestartFromTimeout=Restart;
  d.DxgkDdiResetDevice=[](PVOID h){InterlockedExchange(&((Adapter*)h)->fault,1);};
