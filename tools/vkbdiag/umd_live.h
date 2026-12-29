@@ -299,7 +299,7 @@ inline int Run(D3DKMT_HANDLE adapter){
   if(FAILED(hr)){af.pfnCloseAdapter(oa.hAdapter);break;}
 
   auto hDev=cd.hDrvDevice;
-  auto makeTex=[&](UINT w,UINT h,UINT bind,UINT misc,const DXGI_DDI_PRIMARY_DESC* prim,
+  auto makeTex=[&](UINT w,UINT h,UINT bind,UINT misc,DXGI_DDI_PRIMARY_DESC* prim,
                    std::vector<BYTE>& buf,D3D10DDI_HRESOURCE& out,D3D10DDI_HRTRESOURCE rt){
    D3D10DDI_MIPINFO mi{w,h,1,w,h,1};
    D3D11DDIARG_CREATERESOURCE cr{};
