@@ -258,6 +258,7 @@ inline int Run(D3DKMT_HANDLE adapter){
   oa.pAdapterFuncs_2=&af;
   hr=openAdapter(&oa);
   if(FAILED(hr))break;
+  if(!af.pfnCalcPrivateDeviceSize||!af.pfnCreateDevice||!af.pfnCloseAdapter){hr=E_NOINTERFACE;break;}
 
   step="create-device";
   D3D10DDIARG_CALCPRIVATEDEVICESIZE sz{};
@@ -297,6 +298,18 @@ inline int Run(D3DKMT_HANDLE adapter){
   cd.DXGIBaseDDI.pDXGIDDIBaseFunctions3=&dx;
   hr=af.pfnCreateDevice(oa.hAdapter,&cd);
   if(FAILED(hr)){af.pfnCloseAdapter(oa.hAdapter);break;}
+  if(!df.pfnCalcPrivateResourceSize||!df.pfnCreateResource||!df.pfnCalcPrivateRenderTargetViewSize||
+     !df.pfnCreateRenderTargetView||!df.pfnClearRenderTargetView||!df.pfnClearView||
+     !df.pfnResourceCopy||!df.pfnResourceMap||!df.pfnResourceUnmap||!df.pfnDiscard||
+     !df.pfnCheckDirectFlipSupport||!df.pfnFlush||!df.pfnCalcPrivateOpenedResourceSize||
+     !df.pfnOpenResource||!df.pfnDestroyResource||!df.pfnDestroyRenderTargetView||
+     !df.pfnDestroyDevice||!dx.pfnQueryResourceResidency||!dx.pfnPresent||
+     !dx.pfnRotateResourceIdentities||!dx.pfnResolveSharedResource){
+   if(df.pfnDestroyDevice)df.pfnDestroyDevice(cd.hDrvDevice);
+   af.pfnCloseAdapter(oa.hAdapter);
+   hr=E_NOINTERFACE;
+   break;
+  }
 
   auto hDev=cd.hDrvDevice;
   auto makeTex=[&](UINT w,UINT h,UINT bind,UINT misc,DXGI_DDI_PRIMARY_DESC* prim,
