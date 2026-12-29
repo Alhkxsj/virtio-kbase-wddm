@@ -49,7 +49,9 @@ bool querySurface(Device& d,D3DKMT_HANDLE id,VkbSurfacePkt& q){
 void update(H,R,UINT,const D3D10_DDI_BOX*,const void*,UINT,UINT,UINT);
 void APIENTRY create(H h,const D3D11DDIARG_CREATERESOURCE* p,R r,D3D10DDI_HRTRESOURCE rt){
  auto& d=dev(h);
- auto& out=*new(r.pDrvPrivate) Resource{};
+ if(!p||!r.pDrvPrivate)return dev(h).fail(E_INVALIDARG);
+ new(r.pDrvPrivate) Resource{};
+ auto& out=res(r);
  const bool buffer=p->ResourceDimension==D3D10DDIRESOURCE_BUFFER;
  if(!p->pMipInfoList||p->MipLevels!=1||p->ArraySize!=1||
     (!buffer&&(p->ResourceDimension!=D3D10DDIRESOURCE_TEXTURE2D||!color(p->Format)||
@@ -77,7 +79,9 @@ void APIENTRY create(H h,const D3D11DDIARG_CREATERESOURCE* p,R r,D3D10DDI_HRTRES
  if(p->pInitialDataUP)update(h,r,0,nullptr,p->pInitialDataUP->pSysMem,p->pInitialDataUP->SysMemPitch,0,0);
 }
 void APIENTRY openResource(H h,const D3D10DDIARG_OPENRESOURCE* p,R r,D3D10DDI_HRTRESOURCE rt){
- auto& out=*new(r.pDrvPrivate) Resource{};
+ if(!p||!r.pDrvPrivate)return dev(h).fail(E_INVALIDARG);
+ new(r.pDrvPrivate) Resource{};
+ auto& out=res(r);
  if(p->NumAllocations!=1||!p->pOpenAllocationInfo2||!p->pOpenAllocationInfo2->hAllocation)
   return dev(h).fail(E_INVALIDARG);
  const auto id=p->pOpenAllocationInfo2->hAllocation;

@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <d3dkmthk.h>
 #include <cstdio>
+#include <cinttypes>
 #include <cstring>
 #include <cstdlib>
 #include "../../include/vkb_abi.h"
@@ -50,8 +51,10 @@ int main(int argc,char** argv){
  if(p.h.op!=VKB_ESC_QUERY_INFO){
   HANDLE token;TOKEN_PRIVILEGES t{};t.PrivilegeCount=1;t.Privileges[0].Attributes=SE_PRIVILEGE_ENABLED;
   if(!OpenProcessToken(GetCurrentProcess(),TOKEN_ADJUST_PRIVILEGES,&token))return 3;
-  LookupPrivilegeValueW(nullptr,L"SeDebugPrivilege",&t.Privileges[0].Luid);
-  AdjustTokenPrivileges(token,FALSE,&t,0,nullptr,nullptr);CloseHandle(token);
+  const bool enabled=LookupPrivilegeValueW(nullptr,L"SeDebugPrivilege",&t.Privileges[0].Luid)&&
+   AdjustTokenPrivileges(token,FALSE,&t,0,nullptr,nullptr)&&GetLastError()==ERROR_SUCCESS;
+  CloseHandle(token);
+  if(!enabled)return 3;
  }
  D3DKMT_ENUMADAPTERS list{};
  if(D3DKMTEnumAdapters(&list)<0)return 4;
@@ -66,12 +69,12 @@ int main(int argc,char** argv){
    if(child)rc=phase2::Child(a.hAdapter,argv[2],argv[3],argc==5);
    else if(umdLive)rc=umd_live::Run(a.hAdapter);
    else if(phaseTest)rc=phase2::Run(a.hAdapter,image);else{
-   printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%llu,%llu,%llu],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%llx\"}\n",
-    a.AdapterLuid.HighPart,a.AdapterLuid.LowPart,
+   printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%" PRIu64 ",%" PRIu64 ",%" PRIu64 "],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%" PRIx64 "\"}\n",
+    ULONG(a.AdapterLuid.HighPart),a.AdapterLuid.LowPart,
     p.subVendor,p.subSystem,p.width,p.height,
     p.bar[0],p.bar[1],p.bar[2],p.queues[0],p.queues[1],
     p.gpu,p.caps,p.capset,p.props,p.completed,
-    p.scanoutResId,p.activePrimaryResId,(unsigned long long)p.scanoutVa);
+    p.scanoutResId,p.activePrimaryResId,p.scanoutVa);
    rc=0;}
   }
   D3DKMT_CLOSEADAPTER close{a.hAdapter};D3DKMTCloseAdapter(&close);

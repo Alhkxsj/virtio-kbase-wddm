@@ -28,7 +28,7 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v6
-      - run: pwsh ./ci/build.ps1 -Arch ARM64 -Config Release -TestSign
+      - run: pwsh ./ci/build.ps1 -Arch ARM64 -Config Release -TestSign -Analyze
       - uses: actions/upload-artifact@v7
         with:
           name: vkbase-wddm-arm64-release

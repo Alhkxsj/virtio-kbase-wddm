@@ -12,7 +12,7 @@ struct TestWindow {
       CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
  }
  ~TestWindow(){if(hwnd)DestroyWindow(hwnd);}
- void pump(){
+ static void pump(){
   MSG m{};
   while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}
  }
@@ -74,7 +74,7 @@ inline int windowTest(){
   ctx->RSSetViewports(1,&vp);
   for(;frames<5;++frames){
    step="Clear";
-   w.pump();
+   TestWindow::pump();
    const float blue[]={0,0,1,1};
    ctx->OMSetRenderTargets(1,view.GetAddressOf(),nullptr);
    ctx->ClearRenderTargetView(view.Get(),blue);
@@ -89,7 +89,7 @@ inline int windowTest(){
    check(ctx->Map(read.Get(),0,D3D11_MAP_READ,0,&m));
    if(!m.pData){ctx->Unmap(read.Get(),0);throw E_FAIL;}
    step="Readback";
-   auto pixel=[&](UINT x,UINT y){return reinterpret_cast<const UINT*>(static_cast<const BYTE*>(m.pData)+y*m.RowPitch)[x];};
+   auto pixel=[&](UINT x,UINT y){return reinterpret_cast<const UINT*>(static_cast<const BYTE*>(m.pData)+size_t(y)*m.RowPitch)[x];};
    bool ok=pixel(160,120)==0xff00ff00u&&pixel(2,2)==0xff0000ffu;
    ctx->Unmap(read.Get(),0);
    if(!ok)throw E_FAIL;
@@ -97,7 +97,7 @@ inline int windowTest(){
    check(chain->Present(0,0));
    check(dev->GetDeviceRemovedReason());
   }
- }catch(HRESULT hr){result=hr;}
+ }catch(const HRESULT& hr){result=hr;}
  if(result==S_OK)step="Done";
  bool umd=GetModuleHandleW(L"vkbase_d3d11.dll")!=nullptr;
  bool warp=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;

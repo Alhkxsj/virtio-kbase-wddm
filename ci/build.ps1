@@ -1,4 +1,4 @@
-param([ValidateSet('ARM64')]$Arch='ARM64',[ValidateSet('Release','Debug')]$Config='Release',[switch]$TestSign,[string]$D3dUmdPath,[string]$PanvkDir,[string]$WglDir)
+param([ValidateSet('ARM64')]$Arch='ARM64',[ValidateSet('Release','Debug')]$Config='Release',[switch]$TestSign,[switch]$Analyze,[string]$D3dUmdPath,[string]$PanvkDir,[string]$WglDir)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 foreach($argName in "D3dUmdPath","PanvkDir","WglDir"){
@@ -35,19 +35,24 @@ $dir="$root/out/$Config"
 New-Item $dir,dist -ItemType Directory -Force|Out-Null
 Push-Location $dir
 $opt=if($Config -eq 'Debug'){'/Od'}else{'/O2'}
+$warnings=@('/W4','/WX','/external:anglebrackets','/external:W0')
+if($Analyze){
+ # /WX also makes PREfast diagnostics fatal.
+ $warnings+='/analyze','/analyze:external-'
+}
 Remove-Item *.obj -ErrorAction SilentlyContinue
 $src=(Get-ChildItem "$root/kmd/*.cpp").FullName
-cl /nologo /c /kernel /Oi /std:c++17 /W3 $opt /GS /GR- /Zl /D_ARM64_ /DARM64 /D_WIN64 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000008 "/I$km" "/I$km/crt" "/I$inc" "/I$km/../shared" @src
+cl /nologo /c /kernel /Oi /std:c++17 @warnings $opt /GS /GR- /Zl /D_ARM64_ /DARM64 /D_WIN64 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000008 "/I$km" "/I$km/crt" "/I$inc" "/I$km/../shared" @src
 link /nologo /driver /subsystem:native /machine:arm64 /entry:GsDriverEntry /nodefaultlib /out:vkbase_kmd.sys "/libpath:$lib" *.obj ntoskrnl.lib hal.lib displib.lib BufferOverflowFastFailK.lib arm64rt.lib libcntpr.lib
 $ddi=@("/I$km/../um","/I$km/../shared")
-cl /nologo /std:c++17 /EHsc /MT /LD /W4 /WX /external:anglebrackets /external:W0 $opt @ddi "$root/umd11/driver.cpp" /link "/def:$root/umd11/vkbase.def" /out:vkbase_umd11.dll /implib:../vkbase_umd11.lib
+cl /nologo /std:c++17 /EHsc /MT /LD @warnings $opt @ddi "$root/umd11/driver.cpp" /link "/def:$root/umd11/vkbase.def" /out:vkbase_umd11.dll /implib:../vkbase_umd11.lib
 $headers=dumpbin /headers vkbase_umd11.dll
 if(!($headers -match 'AA64 machine')){throw 'Not ARM64'}
 $exports=dumpbin /exports vkbase_umd11.dll
 $exports | Out-Host
 $names=@($exports | Where-Object {$_ -match '^\s*\d+\s+[0-9a-f]+\s+[0-9a-f]{8}\s+\S+'} | ForEach-Object {($_.Trim() -split '\s+')[3]})
 if(($names -join ',') -cne 'OpenAdapter10,OpenAdapter10_2'){throw 'UMD exports'}
-cl /nologo /std:c++17 /EHsc /W4 /WX /external:anglebrackets /external:W0 /MT $opt @ddi "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib advapi32.lib
+cl /nologo /std:c++17 /EHsc @warnings /MT $opt @ddi "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib advapi32.lib
 Remove-Item *.obj
 Copy-Item "$root/package/vkbase.inf","$root/package/install-test.ps1" .
 . "$root/ci/graphics.ps1"

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <vector>
 #include <functional>
+#include <iterator>
 #include <string>
 namespace panvk {
 #include "panvk_spv.h"
@@ -69,7 +70,8 @@ struct Probe {
   auto release=VK(DestroyCommandPool);cleanup.emplace_back([this,release]{release(device,pool,nullptr);});
  }
  VkPhysicalDeviceProperties props{};
- VkDeviceMemory allocate(VkMemoryRequirements req,uint32_t flags,size_t before){
+ VkDeviceMemory allocate(const VkMemoryRequirements& req,uint32_t flags,size_t before){
+  if(memory.memoryTypeCount>std::size(memory.memoryTypes))throw Failure{"memory-type-count",-8};
   for(uint32_t i=0;i<memory.memoryTypeCount;i++){
    if(!(req.memoryTypeBits&(1u<<i))||(memory.memoryTypes[i].propertyFlags&flags)!=flags)continue;
    VkMemoryAllocateInfo a{};a.sType=5;a.allocationSize=req.size;a.memoryTypeIndex=i;
@@ -185,7 +187,7 @@ inline int run(const char* path){
   props=p.props;
   p.compute();compute=true;
   p.render();render=true;
- }catch(Failure f){failure=f;}
+ }catch(const Failure& f){failure=f;}
  if(module)FreeLibrary(module);
  auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
  std::string name;

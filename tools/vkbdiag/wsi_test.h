@@ -87,7 +87,7 @@ inline int wsiTest(const char* path){
   auto idle=p.fn<PFN_vkQueueWaitIdle>("vkQueueWaitIdle");
   auto present=WSI(QueuePresentKHR,VkQueue,const PresentInfo*);
   for(;presents<3;++presents){
-   window.pump();
+   TestWindow::pump();
    U index=0;
    auto result=WSI(AcquireNextImageKHR,VkDevice,Chain,uint64_t,VkSemaphore,VkFence,U*)(
       p.device,chain,5000000000ull,acquired,nullptr,&index);
@@ -114,7 +114,7 @@ inline int wsiTest(const char* path){
    if(waited)throw Failure{"vkQueueWaitIdle",waited};
   }
 #undef WSI
- }catch(Failure f){failure=f;}
+ }catch(const Failure& f){failure=f;}
  if(module)FreeLibrary(module);
  printf("{\"step\":\"%s\",\"result\":%d,\"presents\":%u}\n",failure.step,failure.result,presents);
  return presents==3?0:1;

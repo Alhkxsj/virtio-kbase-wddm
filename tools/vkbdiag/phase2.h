@@ -1,4 +1,5 @@
 #pragma once
+#include <cinttypes>
 #include <vector>
 #include <winternl.h>
 namespace phase2 {
@@ -15,7 +16,7 @@ struct Device {
   Check(D3DKMTCreateDevice(&c),"create-device");id=c.hDevice;
  }
  ~Device(){D3DKMT_DESTROYDEVICE x{};x.hDevice=id;D3DKMTDestroyDevice(&x);}
- template<class T> void Escape(u32 op,T& p){
+ template<class T> void Escape(u32 op,T& p) const{
   p.h.size=sizeof p;p.h.major=1;p.h.op=op;
   D3DKMT_ESCAPE e{};e.hAdapter=adapter;e.hDevice=id;e.Type=D3DKMT_ESCAPE_DRIVERPRIVATE;
   e.pPrivateDriverData=&p;e.PrivateDriverDataSize=sizeof p;
@@ -29,6 +30,8 @@ struct Device {
  template<class T> void SubmitCmd(const T& req,void* dst=nullptr,u32 n=0){
   VkbCcmdSubmitPkt p{};p.reqLen=sizeof req;p.rspLen=n;
   p.flags=n?VKB_SUBMIT_SYNC_RSP:0;
+  static_assert(sizeof req<=sizeof p.reqData);
+  if(n>sizeof p.rspData||(n&&!dst))throw Failure{"response-size",-1};
   memcpy(p.reqData,&req,sizeof req);
   Escape(VKB_ESC_CCMD_SUBMIT,p);
   VkbShmemPollPkt poll{};poll.waitSlot=static_cast<uint32_t>(VKB_POLL_SNAPSHOT);
@@ -77,13 +80,13 @@ struct Resource {
   dev.Escape(VKB_ESC_SURFACE_QUERY,q);
   Require(q.width==123&&q.height==128&&q.stride==512&&q.dxgiFormat==87&&!q.primary&&
           q.gpuVa==bo.gpuVa&&q.resId==bo.resId&&q.size==bo.size,"shared-surface");
-  printf("{\"surface\":%u,\"ctx\":%u,\"gpuVa\":\"0x%llx\",\"stride\":%u}\n",
+  printf("{\"surface\":%u,\"ctx\":%u,\"gpuVa\":\"0x%" PRIx64 "\",\"stride\":%u}\n",
          q.resId,dev.info.ctxId,q.gpuVa,q.stride);
  }
  VkbBoQueryPkt Query(u32 kind){
   VkbBoQueryPkt q{};q.hAllocation=alloc;
   dev.Escape(VKB_ESC_BO_QUERY,q);
-  printf("{\"kind\":%u,\"res\":%u,\"gpuVa\":\"0x%llx\",\"size\":%llu,\"offset\":%llu}\n",q.kind,q.resId,q.gpuVa,q.size,q.arenaOffset);
+  printf("{\"kind\":%u,\"res\":%u,\"gpuVa\":\"0x%" PRIx64 "\",\"size\":%" PRIu64 ",\"offset\":%" PRIu64 "}\n",q.kind,q.resId,q.gpuVa,q.size,q.arenaOffset);
   Require(q.kind==kind&&q.gpuVa&&q.resId&&q.size==65536,"bo-query");return q;
  }
 };
@@ -175,7 +178,7 @@ static int Child(Id adapter,const char* value,const char* expected,bool image){
  if(image)other.CheckSurface(qb);
  Require(qb.resId==strtoul(expected,nullptr,10),"shared-res-id");
  Require(b.info.ctxId<=0xffff,"child-id");return (int)(0x564b0000u|b.info.ctxId);
- }catch(Failure){return 0;}
+ }catch(const Failure&){return 0;}
 }
 static int Run(Id adapter,bool image){
  try{
@@ -185,6 +188,6 @@ static int Run(Id adapter,bool image){
   if(image)Share(a,true);
   printf("{\"phase2\":true,\"contexts\":[%u,%u]}\n",a.info.ctxId,b.info.ctxId);
   return 0;
- }catch(Failure f){printf("{\"phase2\":false,\"step\":\"%s\",\"status\":\"0x%08lx\"}\n",f.step,f.code);return 6;}
+ }catch(const Failure& f){printf("{\"phase2\":false,\"step\":\"%s\",\"status\":\"0x%08lx\"}\n",f.step,ULONG(f.code));return 6;}
 }
 }
