@@ -17,7 +17,7 @@ static D3DKMDT_VIDEO_SIGNAL_INFO Signal(){
  s.VSyncFreq={60,1};s.HSyncFreq={45000,1};s.PixelRate=74250000;
  s.ScanLineOrdering=D3DDDI_VSSLO_PROGRESSIVE;return s;
 }
-static NTSTATUS Monitor(HANDLE,const DXGKARG_RECOMMENDMONITORMODES* p){
+static NTSTATUS MonitorModes(HANDLE,const DXGKARG_RECOMMENDMONITORMODES* p){
  auto i=p->pMonitorSourceModeSetInterface;
  D3DKMDT_MONITOR_SOURCE_MODE* m=nullptr;
  auto s=i->pfnCreateNewModeInfo(p->hMonitorSourceModeSet,&m);
@@ -29,13 +29,72 @@ static NTSTATUS Monitor(HANDLE,const DXGKARG_RECOMMENDMONITORMODES* p){
  if(!NT_SUCCESS(s))i->pfnReleaseModeInfo(p->hMonitorSourceModeSet,m);
  return s;
 }
+static NTSTATUS Topology(Adapter*a,D3DKMDT_HVIDPN h,const DXGK_VIDPN_INTERFACE** v,SIZE_T* count){
+ auto s=a->dx.DxgkCbQueryVidPnInterface(h,DXGK_VIDPN_INTERFACE_VERSION_V1,v);
+ if(!NT_SUCCESS(s))return s;
+ D3DKMDT_HVIDPNTOPOLOGY t{};
+ const DXGK_VIDPNTOPOLOGY_INTERFACE* ti;
+ s=(*v)->pfnGetTopology(h,&t,&ti);
+ if(!NT_SUCCESS(s))return s;
+ s=ti->pfnGetNumPaths(t,count);
+ if(!NT_SUCCESS(s)||!*count)return s;
+ if(*count!=1)return STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+ const D3DKMDT_VIDPN_PRESENT_PATH* path;
+ s=ti->pfnAcquireFirstPathInfo(t,&path);
+ if(!NT_SUCCESS(s))return s;
+ bool valid=path->VidPnSourceId==0&&path->VidPnTargetId==1;
+ ti->pfnReleasePathInfo(t,path);
+ return valid?STATUS_SUCCESS:STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
+}
+static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
+ auto h=p->hConstrainingVidPn;SIZE_T count=0;
+ const DXGK_VIDPN_INTERFACE* v;
+ auto s=Topology((Adapter*)ctx,h,&v,&count);
+ if(!NT_SUCCESS(s)||!count)return s;
+ if(p->EnumPivotType!=D3DKMDT_EPT_VIDPNSOURCE){
+  const DXGK_VIDPNSOURCEMODESET_INTERFACE* i;
+  D3DKMDT_HVIDPNSOURCEMODESET set;
+  s=v->pfnCreateNewSourceModeSet(h,0,&set,&i);
+  if(!NT_SUCCESS(s))return s;
+  D3DKMDT_VIDPN_SOURCE_MODE* m;
+  s=i->pfnCreateNewModeInfo(set,&m);
+  if(NT_SUCCESS(s)){
+   m->Type=D3DKMDT_RMT_GRAPHICS;
+   auto& g=m->Format.Graphics;
+   g.PrimSurfSize=g.VisibleRegionSize={1280,720};g.Stride=5120;
+   g.PixelFormat=D3DDDIFMT_A8R8G8B8;g.ColorBasis=D3DKMDT_CB_SCRGB;g.PixelValueAccessMode=D3DKMDT_PVAM_DIRECT;
+   s=i->pfnAddMode(set,m);
+   if(!NT_SUCCESS(s))i->pfnReleaseModeInfo(set,m);
+  }
+  if(NT_SUCCESS(s))s=v->pfnAssignSourceModeSet(h,0,set);
+  if(!NT_SUCCESS(s)){v->pfnReleaseSourceModeSet(h,set);return s;}
+ }
+ if(p->EnumPivotType!=D3DKMDT_EPT_VIDPNTARGET){
+  const DXGK_VIDPNTARGETMODESET_INTERFACE* i;
+  D3DKMDT_HVIDPNTARGETMODESET set;
+  s=v->pfnCreateNewTargetModeSet(h,1,&set,&i);
+  if(!NT_SUCCESS(s))return s;
+  D3DKMDT_VIDPN_TARGET_MODE* m;
+  s=i->pfnCreateNewModeInfo(set,&m);
+  if(NT_SUCCESS(s)){
+   m->VideoSignalInfo=Signal();m->Preference=D3DKMDT_MP_PREFERRED;
+   s=i->pfnAddMode(set,m);
+   if(!NT_SUCCESS(s))i->pfnReleaseModeInfo(set,m);
+  }
+  if(NT_SUCCESS(s))s=v->pfnAssignTargetModeSet(h,1,set);
+  if(!NT_SUCCESS(s))v->pfnReleaseTargetModeSet(h,set);
+ }
+ return s;
+}
 void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiQueryChildRelations=Relations;d.DxgkDdiQueryChildStatus=Child;
  d.DxgkDdiQueryDeviceDescriptor=[](PVOID,ULONG,DXGK_DEVICE_DESCRIPTOR*)->NTSTATUS{return STATUS_GRAPHICS_CHILD_DESCRIPTOR_NOT_SUPPORTED;};
- d.DxgkDdiRecommendMonitorModes=Monitor;
- d.DxgkDdiIsSupportedVidPn=[](HANDLE,DXGKARG_ISSUPPORTEDVIDPN* p)->NTSTATUS{p->IsVidPnSupported=TRUE;return STATUS_SUCCESS;};
+ d.DxgkDdiRecommendMonitorModes=MonitorModes;
+ d.DxgkDdiIsSupportedVidPn=[](HANDLE a,DXGKARG_ISSUPPORTEDVIDPN* p)->NTSTATUS{
+ const DXGK_VIDPN_INTERFACE* v;SIZE_T count=0;
+ p->IsVidPnSupported=!p->hDesiredVidPn||NT_SUCCESS(Topology((Adapter*)a,p->hDesiredVidPn,&v,&count));return STATUS_SUCCESS;};
  d.DxgkDdiRecommendFunctionalVidPn=[](HANDLE,const DXGKARG_RECOMMENDFUNCTIONALVIDPN*)->NTSTATUS{return STATUS_GRAPHICS_NO_RECOMMENDED_FUNCTIONAL_VIDPN;};
- d.DxgkDdiEnumVidPnCofuncModality=[](HANDLE,const DXGKARG_ENUMVIDPNCOFUNCMODALITY*)->NTSTATUS{return STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;};
+ d.DxgkDdiEnumVidPnCofuncModality=Modes;
  d.DxgkDdiCommitVidPn=[](HANDLE,const DXGKARG_COMMITVIDPN* p)->NTSTATUS{return p->AffectedVidPnSourceId==0?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
  d.DxgkDdiSetVidPnSourceVisibility=[](HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p)->NTSTATUS{((Adapter*)h)->visible=p->Visible;return STATUS_SUCCESS;};
  d.DxgkDdiSetVidPnSourceAddress=[](HANDLE,const DXGKARG_SETVIDPNSOURCEADDRESS*)->NTSTATUS{return STATUS_NOT_SUPPORTED;};
