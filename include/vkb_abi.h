@@ -24,3 +24,52 @@ inline bool Golden(){
  for(unsigned i=0;i<sizeof h;i++) if(reinterpret_cast<unsigned char*>(&h)[i]!=bytes[i])return false;
  return true;
 }
+
+// Phase 2. Offsets are relative to the response area after wire::Shared.
+// Request data includes one wire::Cmd. The kernel stamps seqno and rsp_off.
+enum : uint32_t {
+ VKB_ESC_CTX_INIT=10,VKB_ESC_CCMD_SUBMIT=11,VKB_ESC_SHMEM_POLL=12,VKB_ESC_BO_QUERY=13,
+ VKB_SUBMIT_SYNC_RSP=1,VKB_POLL_SNAPSHOT=0xffffffffu,
+ VKB_ALLOC_STANDARD=0,VKB_ALLOC_ARENA_BO=1,VKB_ALLOC_SHARED_DMAHEAP=2,
+ VKB_BO_CPU_VISIBLE=1,VKB_BO_CACHEABLE=2,VKB_BO_SCANOUT=4
+};
+constexpr uint32_t kAllocMagic=0x31424B56u;
+struct VkbAllocPriv {
+ uint32_t magic,primary,width,height,stride,format,fourcc,vidPnSourceId;
+ uint32_t kind,ctxId;
+ uint64_t boSize;
+ uint32_t boFlags,reserved;
+};
+struct VkbCtxInitPkt {
+ VkbHeader h;
+ uint32_t ctxId,gpuId,caps;
+ uint16_t uapiMajor,uapiMinor;
+ uint64_t arenaGpuVa,arenaSize,vramSize;
+ uint32_t csf[6],group,propsSize;
+ uint8_t propsBlob[4096];
+};
+struct VkbCcmdSubmitPkt {
+ VkbHeader h;
+ uint32_t reqLen,rspOff,rspLen,flags;
+ uint8_t reqData[wire::kMaxRequest];
+ uint32_t status,shmemSeq;
+ uint64_t queueSeqno[64];
+ uint8_t rspData[wire::kMaxResponse];
+};
+struct VkbShmemPollPkt {
+ VkbHeader h;
+ uint32_t waitSlot,timeoutMs;
+ uint64_t waitTarget;
+ uint32_t status,shmemSeq;
+ uint64_t queueSeqno[64];
+};
+struct VkbBoQueryPkt {
+ VkbHeader h;
+ uint32_t hAllocation,resId,hostBoId,kind;
+ uint64_t gpuVa,size,arenaOffset;
+};
+static_assert(sizeof(VkbAllocPriv)==56 && offsetof(VkbAllocPriv,kind)==32 && offsetof(VkbAllocPriv,boSize)==40);
+static_assert(sizeof(VkbCtxInitPkt)==4200 && offsetof(VkbCtxInitPkt,arenaGpuVa)==48 && offsetof(VkbCtxInitPkt,propsBlob)==104);
+static_assert(sizeof(VkbCcmdSubmitPkt)==8504 && offsetof(VkbCcmdSubmitPkt,reqData)==48 && offsetof(VkbCcmdSubmitPkt,queueSeqno)==3896 && offsetof(VkbCcmdSubmitPkt,rspData)==4408);
+static_assert(sizeof(VkbShmemPollPkt)==568 && offsetof(VkbShmemPollPkt,waitTarget)==40 && offsetof(VkbShmemPollPkt,queueSeqno)==56);
+static_assert(sizeof(VkbBoQueryPkt)==72 && offsetof(VkbBoQueryPkt,hAllocation)==32 && offsetof(VkbBoQueryPkt,gpuVa)==48);

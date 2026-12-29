@@ -78,94 +78,205 @@ static NTSTATUS GetStdAlloc(HANDLE,DXGKARG_GETSTANDARDALLOCATIONDRIVERDATA* p){
   return STATUS_NOT_SUPPORTED;
  }
 }
-static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION* p){
+static bool Resource(VkbDevice*d,u32 op,u32 id){
+ Pair q{{op,0,0,d->ctxId},id,0};
+ return Transfer(d->a,&q,sizeof q,0x1100);
+}
+static bool Unbind(VkbAlloc*al){
+ auto d=al->ownerDev;
+ bool ok=true;
+ if(d->ctxReady&&d->ctxId==al->ownerCtx){
+  if(al->resId){
+   if(al->kind==VKB_ALLOC_ARENA_BO)ok=Resource(d,0x209,al->resId);
+   ok=Resource(d,0x102,al->resId)&&ok;
+  }
+  if(al->hostBoId){
+   BoFreeReq req{{6,sizeof(BoFreeReq),0,0},al->hostBoId,0};
+   ok=Send(d,&req,sizeof req,nullptr,0)&&ok;
+  }
+ }
+ al->hostBoId=al->resId=0;al->arenaOff=al->gpuVa=0;
+ return ok;
+}
+static bool Bind(VkbAlloc*al,u64 offset){
+ auto d=al->ownerDev;
+ auto a=d->a;
+ bool shared=al->kind==VKB_ALLOC_SHARED_DMAHEAP;
+ if(!d->ctxReady||d->ctxId!=al->ownerCtx||!a->online||a->fault)return false;
+ if(shared){
+  BoAllocReq req{{5,sizeof(BoAllocReq),0,0},al->size,kBoFlagScanoutDmaHeap,0};
+  BoAllocRsp rsp{};
+  if(!Send(d,&req,sizeof req,&rsp,sizeof rsp)||rsp.ret||!rsp.bo_id)return false;
+  al->hostBoId=rsp.bo_id;
+ }
+ u32 res=InterlockedIncrement(&a->nextResId);
+ Blob b{{0x10c,0,0,d->ctxId},res,2,shared?4u:1u,0,shared?kBlobIdDmaHeap|al->hostBoId:res,al->size};
+ if(Transfer(a,&b,sizeof b,0x1100)){
+  al->resId=res;
+  Map m{{0x208,0,0,d->ctxId},res,0,offset};
+  u64 bytes=0;
+  if((shared||Transfer(a,&m,sizeof m,0x1106))&&
+     ResourceVa(d,res,&al->arenaOff,&al->gpuVa,&bytes)&&bytes>=al->size&&
+     (shared||(al->arenaOff==offset&&al->gpuVa==d->arenaGpuVa+offset)))return true;
+ }
+ Unbind(al);return false;
+}
+NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
+ auto& n=p->NotifyResidency;
+ auto al=Allocation(n.hAllocation);
+ if(!al||al->kind!=VKB_ALLOC_ARENA_BO)return STATUS_SUCCESS;
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+ DeviceLock guard(a);
+ if(!n.Resident)return Unbind(al)?STATUS_SUCCESS:STATUS_IO_DEVICE_ERROR;
+ u64 off=n.PhysicalAddress.SegmentOffset;
+ if(n.PhysicalAddress.SegmentId!=2||off%PAGE_SIZE||off>ArenaBytes(a)||al->size>ArenaBytes(a)-off)return STATUS_INVALID_PARAMETER;
+ if(al->resId&&al->arenaOff==off+kArenaBase)return STATUS_SUCCESS;
+ if(al->resId&&!Unbind(al))return STATUS_IO_DEVICE_ERROR;
+ return Bind(al,kArenaBase+off)?STATUS_SUCCESS:STATUS_INSUFFICIENT_RESOURCES;
+}
+static void FreeAlloc(Adapter*a,VkbAlloc*al){
+ RemoveEntryList(&al->link);
+ if(al->ownerDev){Unbind(al);DropDevice(al->ownerDev);}
+ else if(al->primary)DestroyDmaHeapScanout(a,al);
+ al->magic=0;ExFreePool(al);
+}
+static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION*p){
  if(!p||!p->NumAllocations||!p->pAllocationInfo)return STATUS_INVALID_PARAMETER;
- auto* a=(Adapter*)ctx;
- for(UINT i=0;i<p->NumAllocations;i++){
+ auto a=(Adapter*)ctx;
+ DeviceLock guard(a);
+ NTSTATUS error=STATUS_INSUFFICIENT_RESOURCES;
+ UINT i=0;
+ for(;i<p->NumAllocations;i++){
   auto& info=p->pAllocationInfo[i];
-  auto* al=(VkbAlloc*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbAlloc),'lAkV');
-  if(!al){
-   for(UINT j=0;j<i;j++){
-    auto* prev=(VkbAlloc*)p->pAllocationInfo[j].hAllocation;
-    if(prev){
-     KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
-     DestroyDmaHeapScanout(a,prev);
-     KeReleaseMutex(&a->lock,FALSE);
-     ExFreePool(prev);
-     p->pAllocationInfo[j].hAllocation=nullptr;
-    }
-   }
-   return STATUS_INSUFFICIENT_RESOURCES;
+  VkbAllocPriv priv{};
+  if(info.pPrivateDriverData&&info.PrivateDriverDataSize>=32){
+   RtlCopyMemory(&priv,info.pPrivateDriverData,info.PrivateDriverDataSize>=sizeof priv?sizeof priv:32);
+   if(priv.magic!=kAllocMagic)priv={};
   }
-  al->magic=kAllocMagic;
-  al->d3dFmt=D3DDDIFMT_A8R8G8B8;
-  al->vidPnSourceId=D3DDDI_ID_UNINITIALIZED;
-  if(info.pPrivateDriverData&&info.PrivateDriverDataSize>=sizeof(VkbAllocPriv)){
-   auto* priv=(const VkbAllocPriv*)info.pPrivateDriverData;
-   if(priv->magic==kAllocMagic){
-    al->primary=priv->primary!=0;
-    al->width=priv->width;al->height=priv->height;al->stride=priv->stride;
-    al->format=priv->format;al->fourcc=priv->fourcc;
-    al->vidPnSourceId=priv->vidPnSourceId;
+  VkbDevice*d=nullptr;
+  if(priv.kind){
+   if(priv.kind>2||priv.primary||!priv.boSize||priv.boSize%PAGE_SIZE||priv.reserved||
+     (priv.boFlags&~7u)||priv.boSize>(priv.kind==1?ArenaBytes(a):64ULL<<20)){
+    error=STATUS_INVALID_PARAMETER;break;
    }
+   d=FindDevice(a,nullptr,priv.ctxId);
+   if(!d){error=STATUS_ACCESS_DENIED;break;}
   }
-  u64 sz=u64(al->stride)*u64(al->height);
-  if(!sz)sz=PAGE_SIZE;
-  sz=(sz+PAGE_SIZE-1)&~u64(PAGE_SIZE-1);
-  al->size=sz;
-  if(al->primary){
-   KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
-   bool ok=CreateDmaHeapScanout(a,al);
-   KeReleaseMutex(&a->lock,FALSE);
-   if(!ok){
-    ExFreePool(al);
-    for(UINT j=0;j<i;j++){
-     auto* prev=(VkbAlloc*)p->pAllocationInfo[j].hAllocation;
-     if(prev){
-      KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
-      DestroyDmaHeapScanout(a,prev);
-      KeReleaseMutex(&a->lock,FALSE);
-      ExFreePool(prev);
-      p->pAllocationInfo[j].hAllocation=nullptr;
-     }
-    }
-    return STATUS_INSUFFICIENT_RESOURCES;
-   }
+  auto al=(VkbAlloc*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbAlloc),'lAkV');
+  if(!al)break;
+  InsertTailList(&a->allocations,&al->link);
+  al->magic=kAllocMagic;al->d3dFmt=D3DDDIFMT_A8R8G8B8;
+  al->primary=priv.primary!=0;al->width=priv.width;al->height=priv.height;
+  al->stride=priv.stride;al->format=priv.format;al->fourcc=priv.fourcc;
+  al->vidPnSourceId=priv.magic?priv.vidPnSourceId:D3DDDI_ID_UNINITIALIZED;
+  al->ownerDev=d;al->kind=priv.kind;al->boFlags=priv.boFlags;
+  if(d){d->refCount++;al->ownerCtx=d->ctxId;al->size=priv.boSize;}
+  else{
+   al->size=(u64(al->stride)*al->height+PAGE_SIZE-1)&~u64(PAGE_SIZE-1);
+   if(!al->size)al->size=PAGE_SIZE;
   }
-  info.hAllocation=al;
-  info.Size=(SIZE_T)al->size;
-  info.Alignment=PAGE_SIZE;
-  info.SupportedReadSegmentSet=1;
-  info.SupportedWriteSegmentSet=1;
-  info.EvictionSegmentSet=0;
-  info.PreferredSegment.Value=1;
+  if((al->primary&&!CreateDmaHeapScanout(a,al))||
+     (al->kind==VKB_ALLOC_SHARED_DMAHEAP&&!Bind(al,0))){FreeAlloc(a,al);break;}
+  bool arena=priv.kind==VKB_ALLOC_ARENA_BO;
+  info.hAllocation=al;info.Size=al->size;info.Alignment=PAGE_SIZE;
+  info.SupportedReadSegmentSet=info.SupportedWriteSegmentSet=arena?2:1;
+  info.EvictionSegmentSet=0;info.PreferredSegment.Value=arena?2:1;
   info.HintedBank.Value=0;
   info.AllocationPriority=al->primary?D3DDDI_ALLOCATIONPRIORITY_MAXIMUM:D3DDDI_ALLOCATIONPRIORITY_NORMAL;
-  info.Flags.Value=0;
-  info.Flags.CpuVisible=1;
+  info.Flags.Value=0;info.Flags.CpuVisible=1;
+  info.Flags.ExplicitResidencyNotification=arena;
+ }
+ if(i==p->NumAllocations)return STATUS_SUCCESS;
+ while(i){
+  auto& info=p->pAllocationInfo[--i];FreeAlloc(a,(VkbAlloc*)info.hAllocation);info.hAllocation=nullptr;
+ }
+ return error;
+}
+static NTSTATUS DestroyAlloc(HANDLE ctx,const DXGKARG_DESTROYALLOCATION*p){
+ if(!p)return STATUS_INVALID_PARAMETER;
+ auto a=(Adapter*)ctx;DeviceLock guard(a);
+ for(UINT i=0;i<p->NumAllocations;i++){
+  auto al=(VkbAlloc*)p->pAllocationList[i];
+  if(al&&al->magic==kAllocMagic)FreeAlloc(a,al);
  }
  return STATUS_SUCCESS;
 }
-static NTSTATUS DestroyAlloc(HANDLE ctx,const DXGKARG_DESTROYALLOCATION* p){
- if(!p)return STATUS_INVALID_PARAMETER;
- auto* a=(Adapter*)ctx;
- for(UINT i=0;i<p->NumAllocations;i++){
-  auto* al=(VkbAlloc*)p->pAllocationList[i];
-  if(!al||al->magic!=kAllocMagic)continue;
-  if(al->resId||al->hostBoId||a->activePrimary==al){
-   KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
-   DestroyDmaHeapScanout(a,al);
-   KeReleaseMutex(&a->lock,FALSE);
+static VkbAlloc* Lookup(Adapter*a,HANDLE h){
+ DXGKARGCB_GETHANDLEDATA g{};
+ g.hObject=h;g.Type=DXGK_HANDLE_ALLOCATION;
+ return Allocation(a->dx.DxgkCbGetHandleData(&g));
+}
+static void ReleaseOpen(VkbOpenAlloc*o){
+ RemoveEntryList(&o->link);
+ if(o->attached&&o->dev->ctxReady)Resource(o->dev,0x203,o->alloc->resId);
+ o->magic=0;ExFreePool(o);
+}
+void CloseOpens(VkbDevice*d){
+ while(!IsListEmpty(&d->opens))ReleaseOpen(CONTAINING_RECORD(d->opens.Flink,VkbOpenAlloc,link));
+}
+static NTSTATUS OpenAlloc(HANDLE h,const DXGKARG_OPENALLOCATION*p){
+ auto d=(VkbDevice*)h;
+ if(!d||d->magic!=kDeviceMagic||!p)return STATUS_INVALID_PARAMETER;
+ DeviceLock guard(d->a);
+ UINT i=0;
+ for(;i<p->NumAllocations;i++){
+  auto& item=p->pOpenAllocation[i];
+  auto al=Lookup(d->a,item.hAllocation);
+  if(!al)break;
+  auto o=(VkbOpenAlloc*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbOpenAlloc),'oBkV');
+  if(!o)break;
+  o->magic=kOpenAllocMagic;o->alloc=al;o->dev=d;
+  InsertTailList(&d->opens,&o->link);
+  if(al->ownerDev&&al->ownerDev!=d){
+   u64 off=0,bytes=0;
+   if(al->kind!=VKB_ALLOC_SHARED_DMAHEAP||!al->resId||!d->ctxReady||
+     !(o->attached=Resource(d,0x202,al->resId))||
+     !ResourceVa(d,al->resId,&off,&o->gpuVa,&bytes)||bytes<al->size){
+    ReleaseOpen(o);break;
+   }
   }
-  al->magic=0;
-  ExFreePool(al);
+  item.hDeviceSpecificAllocation=o;
+ }
+ if(i==p->NumAllocations)return STATUS_SUCCESS;
+ while(i){
+  auto& item=p->pOpenAllocation[--i];
+  ReleaseOpen((VkbOpenAlloc*)item.hDeviceSpecificAllocation);item.hDeviceSpecificAllocation=nullptr;
+ }
+ return STATUS_INVALID_HANDLE;
+}
+static NTSTATUS CloseAlloc(HANDLE h,const DXGKARG_CLOSEALLOCATION*p){
+ auto d=(VkbDevice*)h;
+ if(!d||!p)return STATUS_INVALID_PARAMETER;
+ DeviceLock guard(d->a);
+ for(UINT i=0;i<p->NumAllocations;i++){
+  auto o=(VkbOpenAlloc*)p->pOpenHandleList[i];
+  if(o&&o->magic==kOpenAllocMagic&&o->dev==d)ReleaseOpen(o);
  }
  return STATUS_SUCCESS;
+}
+NTSTATUS QueryBo(VkbDevice*d,VkbBoQueryPkt*p){
+ if(!p->hAllocation&&!p->resId)return STATUS_INVALID_PARAMETER;
+ auto target=p->hAllocation?Lookup(d->a,(HANDLE)(ULONG_PTR)p->hAllocation):nullptr;
+ if(p->hAllocation&&!target)return STATUS_INVALID_HANDLE;
+ auto matches=[&](VkbAlloc*al){return target?target==al:al->resId==p->resId;};
+ auto report=[&](VkbAlloc*al,u64 va){
+  p->gpuVa=va;p->resId=al->resId;p->size=al->size;p->kind=al->kind;
+  p->hostBoId=al->ownerDev==d?al->hostBoId:0;p->arenaOffset=al->arenaOff;
+ };
+ for(auto l=d->opens.Flink;l!=&d->opens;l=l->Flink){
+  auto o=CONTAINING_RECORD(l,VkbOpenAlloc,link);
+  if(matches(o->alloc)){report(o->alloc,o->attached?o->gpuVa:o->alloc->gpuVa);return STATUS_SUCCESS;}
+ }
+ for(auto l=d->a->allocations.Flink;l!=&d->a->allocations;l=l->Flink){
+  auto al=CONTAINING_RECORD(l,VkbAlloc,link);
+  if(al->ownerDev==d&&al->ownerCtx==d->ctxId&&matches(al)){report(al,al->gpuVa);return STATUS_SUCCESS;}
+ }
+ return STATUS_INVALID_HANDLE;
 }
 static NTSTATUS DescribeAlloc(HANDLE,DXGKARG_DESCRIBEALLOCATION* p){
  if(!p||!p->hAllocation)return STATUS_INVALID_PARAMETER;
- auto* al=(VkbAlloc*)p->hAllocation;
- if(al->magic!=kAllocMagic)return STATUS_INVALID_PARAMETER;
+ auto* al=Allocation(p->hAllocation);
+ if(!al||al->magic!=kAllocMagic)return STATUS_INVALID_PARAMETER;
  p->Width=al->width?al->width:1280;
  p->Height=al->height?al->height:720;
  p->Format=al->d3dFmt;
@@ -176,19 +287,6 @@ static NTSTATUS DescribeAlloc(HANDLE,DXGKARG_DESCRIBEALLOCATION* p){
  p->Rotation=D3DDDI_ROTATION_IDENTITY;
  return STATUS_SUCCESS;
 }
-static NTSTATUS OpenAlloc(HANDLE hDevice,const DXGKARG_OPENALLOCATION* p){
- if(!hDevice||!p)return STATUS_INVALID_PARAMETER;
- auto* a=(Adapter*)hDevice;
- for(UINT i=0;i<p->NumAllocations;i++){
-  DXGKARGCB_GETHANDLEDATA ghd{};
-  ghd.hObject=p->pOpenAllocation[i].hAllocation;
-  ghd.Type=DXGK_HANDLE_ALLOCATION;
-  ghd.Flags.Value=0;
-  p->pOpenAllocation[i].hDeviceSpecificAllocation=a->dx.DxgkCbGetHandleData(&ghd);
- }
- return STATUS_SUCCESS;
-}
-static NTSTATUS CloseAlloc(HANDLE,const DXGKARG_CLOSEALLOCATION*){return STATUS_SUCCESS;}
 static NTSTATUS PresentDdi(HANDLE,DXGKARG_PRESENT* p){
  if(!p)return STATUS_INVALID_PARAMETER;
  // Zero-copy path: no CPU blit inside Present. Advance DMA buffer minimally.

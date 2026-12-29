@@ -1,8 +1,11 @@
 #include "vkb.h"
+#include "phase2.h"
 static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
- if(KeGetCurrentIrql()!=PASSIVE_LEVEL||!e||e->PrivateDriverDataSize!=sizeof(Packet)||!e->pPrivateDriverData)return STATUS_INVALID_PARAMETER;
+ if(KeGetCurrentIrql()!=PASSIVE_LEVEL||!e||e->PrivateDriverDataSize<sizeof(VkbHeader)||!e->pPrivateDriverData)return STATUS_INVALID_PARAMETER;
  auto a=(Adapter*)ctx;
  auto p=(Packet*)e->pPrivateDriverData;
+ if(((VkbHeader*)p)->op>=VKB_ESC_CTX_INIT)return Phase2(a,e);
+ if(e->PrivateDriverDataSize!=sizeof(Packet))return STATUS_INVALID_PARAMETER;
  Packet request=*p;
  auto h=request.h;
  if(h.size!=sizeof request||h.major!=1||h.minor||h.flags||h.op<VKB_ESC_QUERY_INFO||h.op>VKB_ESC_CURSOR_TEST)return STATUS_INVALID_PARAMETER;

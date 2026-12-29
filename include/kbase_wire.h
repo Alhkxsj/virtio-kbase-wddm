@@ -58,3 +58,10 @@ static_assert(sizeof(BoAllocReq)==32 && sizeof(BoAllocRsp)==32 && sizeof(BoFreeR
 static_assert(sizeof(ScanoutBindReq)==48 && sizeof(ScanoutBindRsp)==8);
 static_assert(sizeof(ResGetGpuVaReq)==24 && sizeof(ResGetGpuVaRsp)==32);
 }
+
+namespace wire {
+constexpr u32 kMaxRequest=3840, kMaxResponse=4096;
+struct SubmitBuffer { Pair prefix; uint8_t data[kMaxRequest]; };
+static_assert(sizeof(SubmitBuffer)==3872 && offsetof(SubmitBuffer,data)==32);
+static_assert(sizeof(SubmitBuffer)<=4096);
+}

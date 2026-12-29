@@ -31,3 +31,10 @@ static_assert(VKBASE_BLOB_ID_DMA_HEAP==wire::kBlobIdDmaHeap && VKBASE_BO_FLAG_SC
 static_assert(VIRTIO_GPU_CMD_SET_SCANOUT_BLOB==0x10d && VIRTIO_GPU_CMD_RESOURCE_FLUSH==0x104 && VIRTIO_GPU_CMD_MOVE_CURSOR==0x301);
 #endif
 int main(){return Golden()?0:1;}
+static_assert(VKB_ESC_CTX_INIT==10 && VKB_ESC_CCMD_SUBMIT==11 && VKB_ESC_SHMEM_POLL==12 && VKB_ESC_BO_QUERY==13);
+static_assert(sizeof(VkbAllocPriv)==56 && offsetof(VkbAllocPriv,ctxId)==36 && offsetof(VkbAllocPriv,boFlags)==48);
+static_assert(sizeof(VkbCtxInitPkt)==4200 && offsetof(VkbCtxInitPkt,ctxId)==32 && offsetof(VkbCtxInitPkt,csf)==72 && offsetof(VkbCtxInitPkt,propsSize)==100);
+static_assert(sizeof(VkbCcmdSubmitPkt)==8504 && offsetof(VkbCcmdSubmitPkt,reqLen)==32 && offsetof(VkbCcmdSubmitPkt,status)==3888);
+static_assert(sizeof(VkbShmemPollPkt)==568 && offsetof(VkbShmemPollPkt,waitSlot)==32 && offsetof(VkbShmemPollPkt,status)==48);
+static_assert(sizeof(VkbBoQueryPkt)==72 && offsetof(VkbBoQueryPkt,resId)==36 && offsetof(VkbBoQueryPkt,arenaOffset)==64);
+static_assert(sizeof(wire::SubmitBuffer)==3872 && offsetof(wire::SubmitBuffer,data)==32);

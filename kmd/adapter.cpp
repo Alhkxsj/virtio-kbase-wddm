@@ -22,11 +22,13 @@ static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  TraceReg(L"TraceStage",1);
  auto a=(Adapter*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Adapter),'abkV');
  if(!a)return STATUS_INSUFFICIENT_RESOURCES;
+ InitializeListHead(&a->devices);InitializeListHead(&a->allocations);
+ a->nextCtxId=1;a->shmemSlotMask[0]=1;
  KeInitializeMutex(&a->lock,0);a->pdo=p;a->nextResId=16;*out=a;return STATUS_SUCCESS;
 }
 static NTSTATUS Restart(PVOID ctx){
  auto a=(Adapter*)ctx;
- a->fault=0;a->prefix=a->issued=a->seq=0;a->nextResId=16;
+ a->fault=0;a->prefix=a->issued=a->seq=0;
  TraceReg(L"TraceStage",2);
  auto s=Pci(a);
  TraceReg(L"TracePci",(ULONG)s);
@@ -53,6 +55,8 @@ static NTSTATUS Stop(PVOID ctx){
  TraceReg(L"TraceStop",1);
  StopWorker(a);
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
+ for(auto l=a->devices.Flink;l!=&a->devices;l=l->Flink)
+  ReleaseHost(CONTAINING_RECORD(l,VkbDevice,link));
  Shutdown(a);KeReleaseMutex(&a->lock,FALSE);return STATUS_SUCCESS;
 }
 static NTSTATUS Remove(PVOID ctx){ExFreePool(ctx);return STATUS_SUCCESS;}
@@ -102,10 +106,18 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
   if(q->OutputDataSize<sizeof(DXGK_QUERYSEGMENTOUT3))return STATUS_BUFFER_TOO_SMALL;
   {
    auto o=(DXGK_QUERYSEGMENTOUT3*)q->pOutputData;
-   if(!o->pSegmentDescriptor||o->NbSegment==0){o->NbSegment=1;return STATUS_SUCCESS;}
+   const UINT count=ArenaBytes(a)?2:1;
+   if(!o->pSegmentDescriptor||!o->NbSegment){o->NbSegment=count;return STATUS_SUCCESS;}
+   if(o->NbSegment<count)return STATUS_BUFFER_TOO_SMALL;
    auto& s=o->pSegmentDescriptor[0];s={};
    s.Flags.Aperture=1;s.Size=64u<<20;s.CommitLimit=64u<<20;
-   o->NbSegment=1;
+   if(count==2){
+    auto& linear=o->pSegmentDescriptor[1];linear={};
+    linear.Flags.CpuVisible=1;
+    linear.CpuTranslatedAddress.QuadPart=a->bars[2].pa.QuadPart+kArenaBase;
+    linear.Size=linear.CommitLimit=ArenaBytes(a);
+   }
+   o->NbSegment=count;
    o->PagingBufferSegmentId=0;o->PagingBufferSize=10*PAGE_SIZE;o->PagingBufferPrivateDataSize=64;
    return STATUS_SUCCESS;
   }
@@ -113,12 +125,20 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
   if(q->OutputDataSize<sizeof(DXGK_QUERYSEGMENTOUT4))return STATUS_BUFFER_TOO_SMALL;
   {
    auto o=(DXGK_QUERYSEGMENTOUT4*)q->pOutputData;
-   if(!o->pSegmentDescriptor||o->NbSegment==0){o->NbSegment=1;return STATUS_SUCCESS;}
+   const UINT count=ArenaBytes(a)?2:1;
+   if(!o->pSegmentDescriptor||!o->NbSegment){o->NbSegment=count;return STATUS_SUCCESS;}
+   if(o->NbSegment<count)return STATUS_BUFFER_TOO_SMALL;
    if(o->SegmentDescriptorStride<sizeof(DXGK_SEGMENTDESCRIPTOR4))return STATUS_INVALID_PARAMETER;
    RtlZeroMemory(o->pSegmentDescriptor,o->SegmentDescriptorStride);
    auto& s=*(DXGK_SEGMENTDESCRIPTOR4*)o->pSegmentDescriptor;
    s.Flags.Aperture=1;s.Size=64u<<20;s.CommitLimit=64u<<20;
-   o->NbSegment=1;
+   if(count==2){
+    auto& linear=*(DXGK_SEGMENTDESCRIPTOR4*)((PUCHAR)o->pSegmentDescriptor+o->SegmentDescriptorStride);linear={};
+    linear.Flags.CpuVisible=1;
+    linear.CpuTranslatedAddress.QuadPart=a->bars[2].pa.QuadPart+kArenaBase;
+    linear.Size=linear.CommitLimit=ArenaBytes(a);
+   }
+   o->NbSegment=count;
    o->PagingBufferSegmentId=0;o->PagingBufferSize=10*PAGE_SIZE;o->PagingBufferPrivateDataSize=64;
    return STATUS_SUCCESS;
   }
@@ -188,21 +208,45 @@ static NTSTATUS GetNodeMeta(HANDLE,UINT idx,DXGK_NODEMETADATA* meta){
 }
 static NTSTATUS CreateProc(HANDLE,DXGKARG_CREATEPROCESS* p){
  if(!p)return STATUS_INVALID_PARAMETER;
- p->hKmdProcess=(HANDLE)0x50524F43ULL;
- TraceReg(L"TraceStage",6);
+ auto proc=(VkbProcess*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbProcess),'pBkV');
+ if(!proc)return STATUS_INSUFFICIENT_RESOURCES;
+ proc->pid=PsGetCurrentProcessId();p->hKmdProcess=proc;
  return STATUS_SUCCESS;
 }
-static NTSTATUS DestroyProc(HANDLE,HANDLE){return STATUS_SUCCESS;}
-static NTSTATUS CreateDev(HANDLE ctx,DXGKARG_CREATEDEVICE* p){
+static NTSTATUS DestroyProc(HANDLE,HANDLE h){if(h)ExFreePool(h);return STATUS_SUCCESS;}
+// Called under the transport mutex. Never dereference an unverified escape handle.
+VkbDevice* FindDevice(Adapter*a,HANDLE handle,u32 id){
+ for(auto l=a->devices.Flink;l!=&a->devices;l=l->Flink){
+  auto d=CONTAINING_RECORD(l,VkbDevice,link);
+  if(!d->closing&&d->ownerPid==PsGetCurrentProcessId()&&
+     (handle?d==handle:(id>=2&&d->ctxReady&&d->ctxId==id)))return d;
+ }
+ return nullptr;
+}
+void DropDevice(VkbDevice*d){
+ if(--d->refCount)return;
+ ReleaseHost(d);RemoveEntryList(&d->link);d->magic=0;ExFreePool(d);
+}
+static NTSTATUS CreateDev(HANDLE ctx,DXGKARG_CREATEDEVICE*p){
  if(!p)return STATUS_INVALID_PARAMETER;
- p->hDevice=ctx;
- TraceReg(L"TraceStage",7);
- return STATUS_SUCCESS;
+ auto d=(VkbDevice*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbDevice),'dBkV');
+ if(!d)return STATUS_INSUFFICIENT_RESOURCES;
+ d->a=(Adapter*)ctx;d->refCount=1;d->magic=kDeviceMagic;
+ d->ownerPid=p->hKmdProcess?((VkbProcess*)p->hKmdProcess)->pid:PsGetCurrentProcessId();
+ InitializeListHead(&d->opens);
+ DeviceLock guard(d->a);
+ InsertTailList(&d->a->devices,&d->link);
+ p->hDevice=d;return STATUS_SUCCESS;
 }
-static NTSTATUS DestroyDev(HANDLE){return STATUS_SUCCESS;}
+static NTSTATUS DestroyDev(HANDLE h){
+ auto d=(VkbDevice*)h;
+ if(!d||d->magic!=kDeviceMagic)return STATUS_INVALID_HANDLE;
+ DeviceLock guard(d->a);
+ d->closing=true;CloseOpens(d);DropDevice(d);return STATUS_SUCCESS;
+}
 static NTSTATUS CreateCtx(HANDLE ctx,DXGKARG_CREATECONTEXT* p){
  if(!p)return STATUS_INVALID_PARAMETER;
- p->hContext=ctx;
+ p->hContext=((VkbDevice*)ctx)->a;
  p->ContextInfo={};
  p->ContextInfo.DmaBufferSize=4096;
  p->ContextInfo.DmaBufferSegmentSet=0;
@@ -240,8 +284,9 @@ static NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine)
  BOOLEAN ret=FALSE;
  return a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyDmaRoutine,&n,0,&ret);
 }
-static NTSTATUS BuildPaging(HANDLE,DXGKARG_BUILDPAGINGBUFFER* p){
+static NTSTATUS BuildPaging(HANDLE ctx,DXGKARG_BUILDPAGINGBUFFER* p){
  if(!p)return STATUS_INVALID_PARAMETER;
+ if(p->Operation==DXGK_OPERATION_NOTIFY_RESIDENCY)return Residency((Adapter*)ctx,p);
  return STATUS_SUCCESS;
 }
 static NTSTATUS SubmitCmd(HANDLE ctx,const DXGKARG_SUBMITCOMMAND* p){

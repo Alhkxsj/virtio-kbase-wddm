@@ -12,12 +12,20 @@ struct Queue {
  PUCHAR data; USHORT n,avail,used; ULONG notify;
  volatile LONG active; KEVENT done; ULONG length;
 };
-struct VkbAllocPriv {
- u32 magic;
- u32 primary;
- u32 width,height,stride,format,fourcc,vidPnSourceId;
+constexpr u32 kDeviceMagic=0x3244564b, kOpenAllocMagic=0x324f564b;
+constexpr u64 kArenaBase=4ULL<<20;
+struct Adapter;
+struct VkbProcess { HANDLE pid; };
+struct VkbDevice {
+ u32 magic; Adapter* a; HANDLE ownerPid;
+ u32 ctxId,shmemSlot,shmemResId;
+ u64 shmemOff,arenaGpuVa;
+ PUCHAR shmemVa;
+ u32 seq;
+ bool ctxReady,closing;
+ LIST_ENTRY link,opens;
+ volatile LONG refCount;
 };
-constexpr u32 kAllocMagic=0x31424B56u;
 struct VkbAlloc {
  u32 magic;
  bool primary;
@@ -26,6 +34,14 @@ struct VkbAlloc {
  u32 hostBoId,resId;
  u64 gpuVa;
  D3DDDIFORMAT d3dFmt;
+ u32 kind,boFlags,ownerCtx;
+ VkbDevice* ownerDev;
+ u64 arenaOff;
+ LIST_ENTRY link;
+};
+struct VkbOpenAlloc {
+ u32 magic; VkbAlloc* alloc; VkbDevice* dev; u64 gpuVa; bool attached;
+ LIST_ENTRY link;
 };
 struct VkbFlipInfo {
  u32 resId,width,height,stride,format;
@@ -38,6 +54,9 @@ struct Adapter {
  ULONG stride,notifySize;
  Queue q[2];
  KMUTEX lock;
+ LIST_ENTRY devices,allocations;
+ u32 shmemSlotMask[2];
+ volatile LONG nextCtxId;
  volatile LONG online,pending,fault;
  bool context,blob,visible;
  u32 seq,dispW,dispH;
@@ -45,6 +64,7 @@ struct Adapter {
  volatile LONG nextResId,wddmFence;
  u64 issued,prefix;
  Packet info;
+ SubmitBuffer submit;
  VkbAlloc* activePrimary;
  VkbFlipInfo pendingFlip;
  volatile LONG flipPending,flipSeq,workerStop,vsyncEnabled;
@@ -83,3 +103,28 @@ void InstallIrq(DRIVER_INITIALIZATION_DATA&);
 void InstallEscape(DRIVER_INITIALIZATION_DATA&);
 void InitDebugTrace();
 void TraceReg(PCWSTR name, ULONG value);
+
+struct DeviceLock {
+ Adapter* a;
+ explicit DeviceLock(Adapter* adapter):a(adapter){KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);}
+ ~DeviceLock(){KeReleaseMutex(&a->lock,FALSE);}
+};
+inline u64 ArenaBytes(Adapter*a){
+ return a->bars[2].size>kArenaBase+kShmemBytes?a->bars[2].size-kArenaBase-kShmemBytes:0;
+}
+inline VkbAlloc* Allocation(HANDLE h){
+ if(!h)return nullptr;
+ auto magic=*(u32*)h;
+ if(magic==kAllocMagic)return (VkbAlloc*)h;
+ if(magic==kOpenAllocMagic)return ((VkbOpenAlloc*)h)->alloc;
+ return nullptr;
+}
+VkbDevice* FindDevice(Adapter*,HANDLE,u32);
+void DropDevice(VkbDevice*);
+void ReleaseHost(VkbDevice*);
+bool InitHost(VkbDevice*,VkbCtxInitPkt*);
+bool Send(VkbDevice*,const void*,u32,void*,u32,u32=0);
+bool ResourceVa(VkbDevice*,u32,u64*,u64*,u64*);
+NTSTATUS Residency(Adapter*,DXGKARG_BUILDPAGINGBUFFER*);
+NTSTATUS QueryBo(VkbDevice*,VkbBoQueryPkt*);
+void CloseOpens(VkbDevice*);

@@ -114,7 +114,7 @@ static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p
 static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
- auto* al=(VkbAlloc*)p->hAllocation;
+ auto* al=Allocation(p->hAllocation);
  if(al&&al->magic==kAllocMagic&&al->resId){
   if(KeGetCurrentIrql()==PASSIVE_LEVEL){
    KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
