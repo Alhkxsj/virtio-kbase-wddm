@@ -31,7 +31,7 @@ struct Device {
   p.flags=n?VKB_SUBMIT_SYNC_RSP:0;
   memcpy(p.reqData,&req,sizeof req);
   Escape(VKB_ESC_CCMD_SUBMIT,p);
-  VkbShmemPollPkt poll{};poll.waitSlot=VKB_POLL_SNAPSHOT;
+  VkbShmemPollPkt poll{};poll.waitSlot=static_cast<uint32_t>(VKB_POLL_SNAPSHOT);
   Escape(VKB_ESC_SHMEM_POLL,poll);
   Require(!p.status&&!poll.status&&poll.shmemSeq==p.shmemSeq&&p.shmemSeq>last,"sequence");
   last=p.shmemSeq;
