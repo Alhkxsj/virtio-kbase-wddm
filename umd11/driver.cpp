@@ -5,10 +5,13 @@
 #include <type_traits>
 #include "../include/vkb_abi.h"
 #include "layout.h"
+#include "channel.h"
+#include <algorithm>
 
 namespace {
 using H=D3D10DDI_HDEVICE;
 using R=D3D10DDI_HRESOURCE;
+#include "state.h"
 struct Adapter { HANDLE rt; };
 struct Device {
  HANDLE rt;
@@ -18,6 +21,8 @@ struct Device {
  PFNDDXGIDDI_PRESENTCB present;
  UINT ctx;
  UINT64 arena;
+ csf::Channel channel;
+ Pipeline state;
  void fail(HRESULT hr){error(core,hr);}
 };
 struct Resource {
@@ -25,22 +30,24 @@ struct Resource {
  HANDLE rt;
  UINT pitch,depth;
  bool shared,mapped;
+ UINT width,height,unit;DXGI_FORMAT format;D3D10_DDI_BOX dirty;
 };
 Device& dev(H h){return *static_cast<Device*>(h.pDrvPrivate);}
 Resource& res(R h){return *static_cast<Resource*>(h.pDrvPrivate);}
 bool color(DXGI_FORMAT f){
  return f==DXGI_FORMAT_B8G8R8A8_UNORM||f==DXGI_FORMAT_R8G8B8A8_UNORM;
 }
+void update(H,R,UINT,const D3D10_DDI_BOX*,const void*,UINT,UINT,UINT);
 void APIENTRY create(H h,const D3D11DDIARG_CREATERESOURCE* p,R r,D3D10DDI_HRTRESOURCE rt){
  auto& d=dev(h);
  auto& out=*new(r.pDrvPrivate) Resource{};
  const bool buffer=p->ResourceDimension==D3D10DDIRESOURCE_BUFFER;
- if(!p->pMipInfoList||p->pInitialDataUP||p->MipLevels!=1||p->ArraySize!=1||
+ if(!p->pMipInfoList||p->MipLevels!=1||p->ArraySize!=1||
     (!buffer&&(p->ResourceDimension!=D3D10DDIRESOURCE_TEXTURE2D||!color(p->Format)||
     p->SampleDesc.Count!=1||p->SampleDesc.Quality)))return d.fail(E_NOTIMPL);
  auto m=p->pMipInfoList;
  auto l=umd::layout(m->TexelWidth,buffer?1:m->TexelHeight,buffer);
- if(!l.bytes)return d.fail(E_INVALIDARG);
+ if(!l.bytes||m->TexelWidth>INT_MAX||m->TexelHeight>INT_MAX)return d.fail(E_INVALIDARG);
  const bool shared=(p->MiscFlags&D3D10_DDI_RESOURCE_MISC_SHARED)!=0;
  VkbAllocPriv v{};
  v.magic=kAllocMagic;v.ctxId=d.ctx;v.boSize=l.bytes;
@@ -51,7 +58,8 @@ void APIENTRY create(H h,const D3D11DDIARG_CREATERESOURCE* p,R r,D3D10DDI_HRTRES
  D3DDDICB_ALLOCATE a{};a.hResource=rt.handle;a.NumAllocations=1;a.pAllocationInfo2=&i;
  HRESULT hr=d.cb->pfnAllocateCb(d.rt,&a);
  if(FAILED(hr)||!i.hAllocation)return d.fail(FAILED(hr)?hr:E_FAIL);
- out={i.hAllocation,rt.handle,l.pitch,l.pitch*v.height,shared,false};
+ out={i.hAllocation,rt.handle,l.pitch,l.pitch*v.height,shared,false,v.width,v.height,buffer?1u:4u,p->Format,{}};
+ if(p->pInitialDataUP)update(h,r,0,nullptr,p->pInitialDataUP->pSysMem,p->pInitialDataUP->SysMemPitch,0,0);
 }
 void APIENTRY openResource(H h,const D3D10DDIARG_OPENRESOURCE* p,R r,D3D10DDI_HRTRESOURCE rt){
  auto& out=*new(r.pDrvPrivate) Resource{};
@@ -62,14 +70,18 @@ void APIENTRY openResource(H h,const D3D10DDIARG_OPENRESOURCE* p,R r,D3D10DDI_HR
 void APIENTRY map(H h,R r,UINT sub,D3D10_DDI_MAP mode,UINT flags,D3D10DDI_MAPPED_SUBRESOURCE* out){
  auto& d=dev(h);auto& x=res(r);*out={};
  if(!x.id||sub||x.mapped)return d.fail(E_INVALIDARG);
- if(x.shared||flags||mode==D3D10_DDI_MAP_WRITE_DISCARD||mode==D3D10_DDI_MAP_WRITE_NOOVERWRITE)
+ if(x.shared||flags)
   return d.fail(E_NOTIMPL);
  D3DDDICB_LOCK l{};l.hAllocation=x.id;
  l.Flags.ReadOnly=mode==D3D10_DDI_MAP_READ;
- l.Flags.WriteOnly=mode==D3D10_DDI_MAP_WRITE;
+ l.Flags.WriteOnly=mode!=D3D10_DDI_MAP_READ&&mode!=D3D10_DDI_MAP_READWRITE;
  HRESULT hr=d.cb->pfnLockCb(d.rt,&l);
  if(FAILED(hr))return d.fail(hr);
- x.mapped=true;out->pData=l.pData;out->RowPitch=x.pitch;out->DepthPitch=x.depth;
+ x.mapped=true;
+ if(!l.pData){D3DDDICB_UNLOCK u{};u.NumAllocations=1;u.phAllocations=&x.id;
+  d.cb->pfnUnlockCb(d.rt,&u);x.mapped=false;return d.fail(E_FAIL);}
+ if(mode!=D3D10_DDI_MAP_READ)x.dirty={0,0,0,LONG(x.width),LONG(x.height),1};
+ out->pData=l.pData;out->RowPitch=x.pitch;out->DepthPitch=x.depth;
 }
 void APIENTRY unmap(H h,R r,UINT sub){
  auto& d=dev(h);auto& x=res(r);
@@ -89,53 +101,21 @@ void APIENTRY destroy(H h,R r){
  if(FAILED(hr))d.fail(hr);
  x={};
 }
-Device& dx(DXGI_DDI_HDEVICE h){return *reinterpret_cast<Device*>(h);}
-Resource& surface(DXGI_DDI_HRESOURCE r){return *reinterpret_cast<Resource*>(r);}
-void dxgi(DXGI_DDI_BASE_FUNCTIONS& f){
- f.pfnPresent=[](DXGI_DDI_ARG_PRESENT* p)->HRESULT{
-  auto& d=dx(p->hDevice);
-  if(!d.present||!p->hSurfaceToPresent||p->SrcSubResourceIndex||p->DstSubResourceIndex)return E_NOTIMPL;
-  DXGIDDICB_PRESENT a{};a.pDXGIContext=p->pDXGIContext;
-  a.hSrcAllocation=surface(p->hSurfaceToPresent).id;
-  if(p->hDstResource)a.hDstAllocation=surface(p->hDstResource).id;
-  return d.present(d.rt,&a);
- };
- f.pfnBlt=[](DXGI_DDI_ARG_BLT*)->HRESULT{return E_NOTIMPL;};
- f.pfnGetGammaCaps=[](DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS* p)->HRESULT{
-  *p->pGammaCapabilities={};return DXGI_ERROR_UNSUPPORTED;
- };
- f.pfnRotateResourceIdentities=[](DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES* p)->HRESULT{
-  if(!p->Resources||!p->pResources)return E_INVALIDARG;
-  for(UINT i=0;i<p->Resources;i++)if(!p->pResources[i]||surface(p->pResources[i]).mapped)return E_INVALIDARG;
-  for(UINT i=1;i<p->Resources;i++){
-   auto& a=surface(p->pResources[i-1]);auto& b=surface(p->pResources[i]);
-   std::swap(a.id,b.id);std::swap(a.rt,b.rt);
-  }
-  return S_OK;
- };
- f.pfnSetDisplayMode=[](DXGI_DDI_ARG_SETDISPLAYMODE* p)->HRESULT{
-  auto& d=dx(p->hDevice);
-  if(!d.cb->pfnSetDisplayModeCb||!p->hResource||p->SubResourceIndex)return E_INVALIDARG;
-  D3DDDICB_SETDISPLAYMODE a{};a.hPrimaryAllocation=surface(p->hResource).id;
-  return d.cb->pfnSetDisplayModeCb(d.rt,&a);
- };
- f.pfnSetResourcePriority=[](DXGI_DDI_ARG_SETRESOURCEPRIORITY*)->HRESULT{return E_NOTIMPL;};
- f.pfnQueryResourceResidency=[](DXGI_DDI_ARG_QUERYRESOURCERESIDENCY* p)->HRESULT{
-  auto& d=dx(p->hDevice);
-  if(!d.cb->pfnQueryResidencyCb)return E_NOTIMPL;
-  for(SIZE_T i=0;i<p->Resources;i++){
-   D3DDDI_RESIDENCYSTATUS status{};
-   D3DDDICB_QUERYRESIDENCY a{};a.NumAllocations=1;a.HandleList=&surface(p->pResources[i]).id;a.pResidencyStatus=&status;
-   HRESULT hr=d.cb->pfnQueryResidencyCb(d.rt,&a);
-   if(FAILED(hr))return hr;
-   p->pStatus[i]=static_cast<DXGI_DDI_RESIDENCY>(status);
-  }
-  return S_OK;
- };
-}
+#include "present.h"
+#include "bindings.h"
 using View=D3D10DDIARG_CREATERENDERTARGETVIEW;
+#include "arena.h"
 template<class F> void bind(F& f){
- f={};
+ f={};state(f);
+ f.pfnClearRenderTargetView=clear;
+ f.pfnResourceCopy=[](H h,R a,R b){
+  if(res(a).width!=res(b).width||res(a).height!=res(b).height)return dev(h).fail(E_INVALIDARG);
+  region(h,a,0,0,0,0,b,0,nullptr);
+ };
+ f.pfnResourceCopyRegion=[](H h,auto... args){region(h,args...);};
+ f.pfnDefaultConstantBufferUpdateSubresourceUP=f.pfnResourceUpdateSubresourceUP=[](H h,auto... args){update(h,args...);};
+ f.pfnResourceIsStagingBusy=[](H,R r)->BOOL{return res(r).mapped;};
+ f.pfnCheckCounterInfo=[](H,auto* info){*info={};};
  f.pfnCalcPrivateResourceSize=[](H,const D3D11DDIARG_CREATERESOURCE*){return sizeof(Resource);};
  f.pfnCalcPrivateOpenedResourceSize=[](H,const D3D10DDIARG_OPENRESOURCE*){return sizeof(Resource);};
  f.pfnCreateResource=create;f.pfnOpenResource=openResource;f.pfnDestroyResource=destroy;
@@ -154,13 +134,13 @@ template<class F> void bind(F& f){
  };
  f.pfnCheckMultisampleQualityLevels=[](H,DXGI_FORMAT fmt,UINT n,UINT* result){*result=color(fmt)&&n==1?1u:0u;};
  // Phase 3A has no deferred GPU commands. VidMm owns the context until DestroyDevice.
- if constexpr(std::is_same_v<F,D3D11DDI_DEVICEFUNCS>)f.pfnFlush=[](H){};
+ if constexpr(std::is_same_v<F,D3D11DDI_DEVICEFUNCS>)f.pfnFlush=[](H h){if(!dev(h).channel.flush())dev(h).fail(E_FAIL);};
  else {
-  f.pfnFlush=[](H,UINT)->BOOL{return FALSE;};
+  f.pfnFlush=[](H h,UINT)->BOOL{if(!dev(h).channel.flush())dev(h).fail(E_FAIL);return FALSE;};
   f.pfnDynamicConstantBufferMapNoOverwrite=map;
  }
  f.pfnRelocateDeviceFuncs=[](H,F* table){bind(*table);};
- f.pfnDestroyDevice=[](H h){dev(h).~Device();};
+ f.pfnDestroyDevice=[](H h){if(!dev(h).channel.stop())dev(h).fail(E_FAIL);dev(h).~Device();};
 }
 using A=D3D10DDI_HADAPTER;
 HRESULT APIENTRY makeDevice(A a,D3D10DDIARG_CREATEDEVICE* p){
@@ -177,11 +157,13 @@ HRESULT APIENTRY makeDevice(A a,D3D10DDIARG_CREATEDEVICE* p){
  if(FAILED(hr))return hr;
  if(init.ctxId<2||!init.arenaGpuVa)return E_FAIL;
  auto& b=p->DXGIBaseDDI;
+ csf::Channel channel{static_cast<Adapter*>(a.pDrvPrivate)->rt,p->hRTDevice.handle,cb->pfnEscapeCb};
+ if(!channel.start(init.arenaGpuVa)){channel.stop();return E_FAIL;}
  new(p->hDrvDevice.pDrvPrivate) Device{p->hRTDevice.handle,cb,p->hRTCoreLayer,
   p->p11UMCallbacks->pfnSetErrorCb,b.pDXGIBaseCallbacks?b.pDXGIBaseCallbacks->pfnPresentCb:nullptr,
-  init.ctxId,init.arenaGpuVa};
+  init.ctxId,init.arenaGpuVa,channel,{}};
  if(newer)bind(*p->p11_1DeviceFuncs);else bind(*p->p11DeviceFuncs);
- if(b.pDXGIDDIBaseFunctions)dxgi(*b.pDXGIDDIBaseFunctions);
+ if(b.pDXGIDDIBaseFunctions){if(newer)dxgi(*b.pDXGIDDIBaseFunctions3);else dxgi(*b.pDXGIDDIBaseFunctions);}
  return S_OK;
 }
 HRESULT APIENTRY caps(A,const D3D10_2DDIARG_GETCAPS* p){

@@ -14,6 +14,7 @@ jobs:
           path: host
       - run: g++ -std=c++17 -DHOST_CHECK -Ihost/include tests/abi_layout.cpp -o abi && ./abi
       - run: g++ -std=c++17 -Wall -Werror tests/umd_layout.cpp -o layout && ./layout
+      - run: g++ -std=c++17 -Ihost/include tests/umd_wire.cpp -o wire && ./wire
       - run: cc -std=c11 -Wall -Werror tests/abi_c.c -o abi-c && ./abi-c
   build-wddm-arm64:
     runs-on: windows-2025
