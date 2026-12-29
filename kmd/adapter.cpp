@@ -534,8 +534,6 @@ static NTSTATUS APIENTRY RestartFromTimeout(HANDLE h){
  if(!h)return STATUS_INVALID_PARAMETER;
  return Restart(h);
 }
-static DXGKDDI_RESET_DEVICE ResetDevice;
-_Use_decl_annotations_
 static VOID APIENTRY ResetDevice(PVOID h){
  if(!h)return;
  InterlockedExchange(&static_cast<Adapter*>(h)->fault,1);
