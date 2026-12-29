@@ -13,6 +13,7 @@ jobs:
           ref: 143420888e49f98ba8b0ed1977c48466ccc2b8f8
           path: host
       - run: g++ -std=c++17 -DHOST_CHECK -Ihost/include tests/abi_layout.cpp -o abi && ./abi
+      - run: cc -std=c11 -Wall -Werror tests/abi_c.c -o abi-c && ./abi-c
   build-wddm-arm64:
     runs-on: windows-2025
     steps:

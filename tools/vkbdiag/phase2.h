@@ -79,7 +79,7 @@ struct Resource {
 struct Paging {
  D3DKMT_CREATEPAGINGQUEUE q{};
  explicit Paging(Id d){q.hDevice=d;Check(D3DKMTCreatePagingQueue(&q),"paging-queue");}
- ~Paging(){D3DKMT_DESTROYPAGINGQUEUE x{};x.hPagingQueue=q.hPagingQueue;D3DKMTDestroyPagingQueue(&x);}
+ ~Paging(){D3DDDI_DESTROYPAGINGQUEUE x{};x.hPagingQueue=q.hPagingQueue;D3DKMTDestroyPagingQueue(&x);}
 };
 static void Arena(Device& d){
  Paging paging(d.id);
