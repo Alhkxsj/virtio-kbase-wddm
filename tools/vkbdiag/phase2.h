@@ -110,11 +110,42 @@ static void Arena(Device& d){
  Check(D3DKMTEvict(&ev),"evict");Require(valid,"arena-readback");
 }
 struct SharedHandle {HANDLE nt=nullptr;~SharedHandle(){if(nt)CloseHandle(nt);}};
-static void Share(Device&a,Device&b){
+static void Share(Device&a){
  Resource r(a);r.Create(VKB_ALLOC_SHARED_DMAHEAP);
  SharedHandle h;
  OBJECT_ATTRIBUTES oa{};oa.Length=sizeof oa;
  Check(D3DKMTShareObjects(1,&r.resource,&oa,GENERIC_ALL,&h.nt),"share");
+ auto qa=r.Query(2);
+ wchar_t path[MAX_PATH]{},cmd[128]{};
+ DWORD len=GetModuleFileNameW(nullptr,path,MAX_PATH);
+ Require(len&&len<MAX_PATH,"child-path");
+ swprintf_s(cmd,L"vkbdiag.exe --phase2-child %llu %u",(unsigned long long)h.nt,qa.resId);
+ Require(SetHandleInformation(h.nt,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)!=0,"inherit");
+ STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof si;
+ SIZE_T bytes=0;InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+ std::vector<unsigned char> buf(bytes);
+ si.lpAttributeList=(LPPROC_THREAD_ATTRIBUTE_LIST)buf.data();
+ Require(InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&bytes)!=0,"attributes");
+ PROCESS_INFORMATION pi{};
+ BOOL ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+  &h.nt,sizeof h.nt,nullptr,nullptr)&&CreateProcessW(path,cmd,nullptr,nullptr,TRUE,
+  EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&si.StartupInfo,&pi);
+ DeleteProcThreadAttributeList(si.lpAttributeList);
+ SetHandleInformation(h.nt,HANDLE_FLAG_INHERIT,0);
+ Require(ok!=0,"child-start");
+ CloseHandle(pi.hThread);
+ DWORD code=0;
+ if(WaitForSingleObject(pi.hProcess,30000)==WAIT_OBJECT_0)GetExitCodeProcess(pi.hProcess,&code);
+ else {TerminateProcess(pi.hProcess,0);WaitForSingleObject(pi.hProcess,5000);}
+ CloseHandle(pi.hProcess);
+ Require(code>=2&&code!=a.info.ctxId&&code<0x80000000u,"child-context");
+ Require(r.Query(2).gpuVa==qa.gpuVa,"parent-after-close");
+ printf("{\"child_context\":%lu,\"shared_res\":%u}\n",code,qa.resId);
+}
+static int Child(Id adapter,const char* value,const char* expected){
+ try{
+ SharedHandle h;h.nt=(HANDLE)_strtoui64(value,nullptr,10);
+ Device b(adapter);b.Init();
  D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE q{};q.hDevice=b.id;q.hNtHandle=h.nt;
  Check(D3DKMTQueryResourceInfoFromNtHandle(&q),"query-nt");Require(q.NumAllocations==1,"nt-count");
  std::vector<unsigned char> priv(q.TotalPrivateDriverDataSize),res(q.ResourcePrivateDriverDataSize),rt(q.PrivateRuntimeDataSize);
@@ -127,14 +158,16 @@ static void Share(Device&a,Device&b){
  Resource other(b);
  Check(D3DKMTOpenResourceFromNtHandle(&o),"open-nt");
  other.resource=o.hResource;other.alloc=i.hAllocation;
- auto qa=r.Query(2),qb=other.Query(2);
- Require(qa.resId==qb.resId,"shared-res-id");
+ auto qb=other.Query(2);
+ Require(qb.resId==strtoul(expected,nullptr,10),"shared-res-id");
+ return (int)b.info.ctxId;
+ }catch(Failure){return 0;}
 }
 static int Run(Id adapter){
  try{
   Device a(adapter),b(adapter);a.Init();b.Init();
   Require(a.info.ctxId!=b.info.ctxId,"distinct-contexts");
-  a.Test();b.Test();Arena(a);Share(a,b);
+  a.Test();b.Test();Arena(a);Share(a);
   printf("{\"phase2\":true,\"contexts\":[%u,%u]}\n",a.info.ctxId,b.info.ctxId);
   return 0;
  }catch(Failure f){printf("{\"phase2\":false,\"step\":\"%s\",\"status\":\"0x%08lx\"}\n",f.step,f.code);return 6;}

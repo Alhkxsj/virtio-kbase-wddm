@@ -204,11 +204,33 @@ static NTSTATUS DestroyAlloc(HANDLE ctx,const DXGKARG_DESTROYALLOCATION*p){
 static VkbAlloc* Lookup(Adapter*a,D3DKMT_HANDLE h){
  DXGKARGCB_GETHANDLEDATA g{};
  g.hObject=h;g.Type=DXGK_HANDLE_ALLOCATION;
- return Allocation(a->dx.DxgkCbGetHandleData(&g));
+ // DeviceLock pins the live allocation list across callback release.
+ auto raw=a->dx.DxgkCbGetHandleData(&g);
+ TraceReg(L"LookupHandle",h);
+ TraceReg(L"LookupResult",raw?1:0);
+ DXGKARGCB_RELEASEHANDLEDATA release{};
+ release.Type=g.Type;
+ if(!raw&&a->dx.DxgkCbAcquireHandleData&&a->dx.DxgkCbReleaseHandleData)
+  raw=a->dx.DxgkCbAcquireHandleData(&g,&release.ReleaseHandle);
+ VkbAlloc* found=nullptr;
+ for(auto l=a->allocations.Flink;raw&&l!=&a->allocations;l=l->Flink){
+  auto al=CONTAINING_RECORD(l,VkbAlloc,link);
+  if(al==raw&&al->magic==kAllocMagic){found=al;break;}
+ }
+ if(release.ReleaseHandle)a->dx.DxgkCbReleaseHandleData(&release);
+ TraceReg(L"LookupMagic",found?found->magic:0);
+ return found;
 }
 static void ReleaseOpen(VkbOpenAlloc*o){
  RemoveEntryList(&o->link);
- if(o->attached&&o->dev->ctxReady)Resource(o->dev,0x203,o->alloc->resId);
+ if(o->attached&&o->dev->ctxReady){
+  bool last=true;
+  for(auto l=o->dev->opens.Flink;l!=&o->dev->opens;l=l->Flink){
+   auto other=CONTAINING_RECORD(l,VkbOpenAlloc,link);
+   if(other->attached&&other->alloc==o->alloc){last=false;break;}
+  }
+  if(last)Resource(o->dev,0x203,o->alloc->resId);
+ }
  o->magic=0;ExFreePool(o);
 }
 void CloseOpens(VkbDevice*d){
@@ -221,6 +243,7 @@ static NTSTATUS OpenAlloc(HANDLE h,const DXGKARG_OPENALLOCATION*p){
  UINT i=0;
  for(;i<p->NumAllocations;i++){
   auto& item=p->pOpenAllocation[i];
+  TraceReg(L"OpenFlags",p->Flags.Value);
   auto al=Lookup(d->a,item.hAllocation);
   if(!al)break;
   auto o=(VkbOpenAlloc*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(VkbOpenAlloc),'oBkV');
@@ -228,6 +251,11 @@ static NTSTATUS OpenAlloc(HANDLE h,const DXGKARG_OPENALLOCATION*p){
   o->magic=kOpenAllocMagic;o->alloc=al;o->dev=d;
   InsertTailList(&d->opens,&o->link);
   if(al->ownerDev&&al->ownerDev!=d){
+   for(auto l=d->opens.Flink;l!=&o->link;l=l->Flink){
+    auto other=CONTAINING_RECORD(l,VkbOpenAlloc,link);
+    if(other->alloc==al&&other->attached){o->gpuVa=other->gpuVa;o->attached=true;break;}
+   }
+   if(o->attached){item.hDeviceSpecificAllocation=o;continue;}
    u64 off=0,bytes=0;
    if(al->kind!=VKB_ALLOC_SHARED_DMAHEAP||!al->resId||!d->ctxReady||
      !(o->attached=Resource(d,0x202,al->resId))||
