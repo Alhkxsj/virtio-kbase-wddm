@@ -164,19 +164,18 @@ static VOID WorkerMain(PVOID ctx){
  for(;;){
   KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,nullptr);
   if(InterlockedCompareExchange(&a->workerStop,0,0))break;
-  DrainPendingFences(a);
+  auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
+  if(!token)continue;
   bool shown=false;
   {
    DeviceLock guard(a);
-   auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
-   if(!token||!a->online||a->fault)continue;
+   if(!a->online||a->fault)continue;
    auto al=Allocation(a,token);
    if(!al||!al->primary||!al->resId||!al->dxgiFormat)continue;
    if(!a->visible||(shown=ApplyScanout(a,al,true)))a->activePrimary=al;
   }
   if(shown)NotifyVsync(a);
  }
- DrainPendingFences(a);
  KeSetEvent(&a->workerExited,IO_NO_INCREMENT,FALSE);
  PsTerminateSystemThread(STATUS_SUCCESS);
 }

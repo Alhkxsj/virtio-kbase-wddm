@@ -41,6 +41,9 @@ VkbDevice* DevicePin::resolve(HANDLE h){
  }
  return nullptr;
 }
+static VOID FenceDpcRoutine(PKDPC,PVOID ctx,PVOID,PVOID){
+ DrainPendingFences((Adapter*)ctx);
+}
 static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  TraceReg(L"TraceStage",1);
  auto a=(Adapter*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Adapter),'abkV');
@@ -49,6 +52,7 @@ static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  a->nextCtxId=1;a->shmemSlotMask[0]=1;
  ExInitializeRundownProtection(&a->users);
  KeInitializeSpinLock(&a->fenceLock);
+ KeInitializeDpc(&a->fenceDpc,FenceDpcRoutine,a);
  KeInitializeEvent(&a->flipEvent,SynchronizationEvent,FALSE);
  KeInitializeMutex(&a->powerLock,0);
  KeInitializeMutex(&a->lock,0);a->pdo=p;a->nextResId=16;*out=a;return STATUS_SUCCESS;
@@ -384,12 +388,7 @@ static NTSTATUS QueueWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
  a->fenceQ[a->fenceTail]={fenceId,node,engine};
  a->fenceTail=next;
  KeReleaseSpinLock(&a->fenceLock,old);
- if(KeGetCurrentIrql()<=DISPATCH_LEVEL){
-  KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);
- }else{
-  InterlockedExchange(&a->flipPending,1);
-  a->dx.DxgkCbQueueDpc(a->dx.DeviceHandle);
- }
+ KeInsertQueueDpc(&a->fenceDpc,nullptr,nullptr);
  return STATUS_SUCCESS;
 }
 void DrainPendingFences(Adapter* a){

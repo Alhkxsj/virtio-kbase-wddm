@@ -50,6 +50,7 @@ void Shutdown(Adapter*a){
  if(a->context&&!a->fault)Close(a);
  InterlockedExchange(&a->online,0);
  bool safe=Reset(a);
+ KeRemoveQueueDpc(&a->fenceDpc);
  KeFlushQueuedDpcs();
  for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
  for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}

@@ -74,6 +74,7 @@ struct Adapter {
  KEVENT flipEvent,workerExited;
  PVOID workerObj;
  KSPIN_LOCK fenceLock;
+ KDPC fenceDpc;
  PendingFence fenceQ[kFenceQueueCap];
  u32 fenceHead,fenceTail;
 };
