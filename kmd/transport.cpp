@@ -52,6 +52,12 @@ void Shutdown(Adapter*a){
  bool safe=Reset(a);
  KeRemoveQueueDpc(&a->fenceDpc);
  KeFlushQueuedDpcs();
+ {
+  KIRQL old;
+  KeAcquireSpinLock(&a->fenceLock,&old);
+  a->fenceHead=a->fenceTail=0;
+  KeReleaseSpinLock(&a->fenceLock,old);
+ }
  for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
  for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}
  a->common=nullptr;a->context=a->blob=false;SetActivePrimary(a,nullptr);InterlockedExchangePointer(&a->pendingFlip,nullptr);a->flipPending=0;

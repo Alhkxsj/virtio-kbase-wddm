@@ -12,8 +12,7 @@ extern "C" _Use_decl_annotations_ NTSTATUS DriverEntry(PDRIVER_OBJECT driver,PUN
  d.Version=DXGKDDI_INTERFACE_VERSION_WDDM2_2;
  InstallAdapter(d);InstallAlloc(d);InstallIrq(d);InstallEscape(d);InstallVidpn(d);
  DEFER(1,DispatchIoRequest);
- DEFER(13,SetPointerPosition);DEFER(14,SetPointerShape);DEFER(15,PreemptCommand);
- DEFER(19,CancelCommand);DEFER(20,ResetEngine);
+ DEFER(13,SetPointerPosition);DEFER(14,SetPointerShape);
  d.DxgkDdiSetStablePowerState=[](HANDLE,const DXGKARG_SETSTABLEPOWERSTATE*){};
  return DxgkInitialize(driver,path,&d);
 }

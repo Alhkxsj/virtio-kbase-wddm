@@ -396,28 +396,37 @@ static NTSTATUS QueryFence(HANDLE ctx,DXGKARG_QUERYCURRENTFENCE* fence){
 }
 struct DmaNotifyCtx {
  Adapter* a;
- UINT fenceId,node,engine;
+ UINT fenceId,node,engine,lastCompleted;
+ bool preempt;
 };
 static KSYNCHRONIZE_ROUTINE NotifyDmaRoutine;
 _Use_decl_annotations_
 static BOOLEAN NotifyDmaRoutine(PVOID param){
  if(!param)return FALSE;
- auto* n=(DmaNotifyCtx*)param;
+ auto* n=static_cast<DmaNotifyCtx*>(param);
  DXGKARGCB_NOTIFY_INTERRUPT_DATA d{};
- d.InterruptType=DXGK_INTERRUPT_DMA_COMPLETED;
- d.DmaCompleted.SubmissionFenceId=n->fenceId;
- d.DmaCompleted.NodeOrdinal=n->node;
- d.DmaCompleted.EngineOrdinal=n->engine;
+ if(n->preempt){
+  d.InterruptType=DXGK_INTERRUPT_DMA_PREEMPTED;
+  d.DmaPreempted.PreemptionFenceId=n->fenceId;
+  d.DmaPreempted.NodeOrdinal=n->node;
+  d.DmaPreempted.EngineOrdinal=n->engine;
+  d.DmaPreempted.LastCompletedFenceId=n->lastCompleted;
+ }else{
+  d.InterruptType=DXGK_INTERRUPT_DMA_COMPLETED;
+  d.DmaCompleted.SubmissionFenceId=n->fenceId;
+  d.DmaCompleted.NodeOrdinal=n->node;
+  d.DmaCompleted.EngineOrdinal=n->engine;
+ }
  n->a->dx.DxgkCbNotifyInterrupt(n->a->dx.DeviceHandle,&d);
  n->a->dx.DxgkCbQueueDpc(n->a->dx.DeviceHandle);
  return TRUE;
 }
-static NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
- DmaNotifyCtx n{a,fenceId,node,engine};
+static NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine,bool preempt,UINT lastCompleted){
+ DmaNotifyCtx n{a,fenceId,node,engine,lastCompleted,preempt};
  BOOLEAN ret=FALSE;
  return a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyDmaRoutine,&n,0,&ret);
 }
-static NTSTATUS QueueWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
+static NTSTATUS QueueWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine,bool preempt){
  KIRQL old;
  KeAcquireSpinLock(&a->fenceLock,&old);
  u32 next=(a->fenceTail+1)%kFenceQueueCap;
@@ -425,10 +434,12 @@ static NTSTATUS QueueWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
   KeReleaseSpinLock(&a->fenceLock,old);
   return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
  }
- a->fenceQ[a->fenceTail]={fenceId,node,engine};
+ a->fenceQ[a->fenceTail]={fenceId,node,engine,preempt};
  a->fenceTail=next;
- // Publish accepted submissions in queue order before the DPC can dequeue.
- InterlockedExchange(&a->lastSubmittedFence,static_cast<LONG>(fenceId));
+ if(!preempt){
+  // Publish accepted submissions in queue order before the DPC can dequeue.
+  InterlockedExchange(&a->lastSubmittedFence,static_cast<LONG>(fenceId));
+ }
  KeReleaseSpinLock(&a->fenceLock,old);
  KeInsertQueueDpc(&a->fenceDpc,nullptr,nullptr);
  return STATUS_SUCCESS;
@@ -448,9 +459,14 @@ static VOID FenceDpcRoutine(PKDPC,PVOID ctx,PVOID,PVOID){
   item=a->fenceQ[a->fenceHead];
   a->fenceHead=(a->fenceHead+1)%kFenceQueueCap;
   KeReleaseSpinLock(&a->fenceLock,old);
-  if(a->online){
-   InterlockedExchange(&a->lastCompletedFence,static_cast<LONG>(item.fenceId));
-   CompleteWddmFence(a,item.fenceId,item.node,item.engine);
+  if(ReadNoFence(&a->online)){
+   if(item.preempt){
+    const UINT lastDone=static_cast<UINT>(ReadNoFence(&a->lastCompletedFence));
+    CompleteWddmFence(a,item.fenceId,item.node,item.engine,true,lastDone);
+   }else{
+    InterlockedExchange(&a->lastCompletedFence,static_cast<LONG>(item.fenceId));
+    CompleteWddmFence(a,item.fenceId,item.node,item.engine,false,0);
+   }
   }
  }
 }
@@ -461,11 +477,68 @@ static NTSTATUS BuildPaging(HANDLE ctx,DXGKARG_BUILDPAGINGBUFFER* p){
 }
 static NTSTATUS SubmitCmd(HANDLE ctx,const DXGKARG_SUBMITCOMMAND* p){
  if(!ctx||!p)return STATUS_INVALID_PARAMETER;
- return QueueWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
+ return QueueWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal,false);
 }
 static NTSTATUS SubmitCmdVirtual(HANDLE ctx,const DXGKARG_SUBMITCOMMANDVIRTUAL* p){
  if(!ctx||!p)return STATUS_INVALID_PARAMETER;
- return QueueWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
+ return QueueWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal,false);
+}
+static DXGKDDI_PREEMPTCOMMAND PreemptCommand;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY PreemptCommand(HANDLE h,const DXGKARG_PREEMPTCOMMAND* p){
+ if(!h||!p||p->NodeOrdinal!=0||p->EngineOrdinal!=0)return STATUS_INVALID_PARAMETER;
+ return QueueWddmFence(static_cast<Adapter*>(h),p->PreemptionFenceId,p->NodeOrdinal,p->EngineOrdinal,true);
+}
+static DXGKDDI_CANCELCOMMAND CancelCommand;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY CancelCommand(HANDLE h,const DXGKARG_CANCELCOMMAND* p){
+ if(!h||!p)return STATUS_INVALID_PARAMETER;
+ return STATUS_SUCCESS;
+}
+static DXGKDDI_RESETENGINE ResetEngine;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY ResetEngine(HANDLE h,DXGKARG_RESETENGINE* p){
+ if(!h||!p||p->NodeOrdinal!=0||p->EngineOrdinal!=0)return STATUS_INVALID_PARAMETER;
+ auto* a=static_cast<Adapter*>(h);
+ KIRQL old;
+ KeAcquireSpinLock(&a->fenceLock,&old);
+ const LONG submitted=ReadNoFence(&a->lastSubmittedFence);
+ const LONG completed=ReadNoFence(&a->lastCompletedFence);
+ if(a->fenceHead!=a->fenceTail||submitted!=completed){
+  p->LastAbortedFenceId=static_cast<UINT>(submitted);
+  a->fenceHead=a->fenceTail=0;
+ }else{
+  p->LastAbortedFenceId=0;
+ }
+ KeReleaseSpinLock(&a->fenceLock,old);
+ if(!ReadNoFence(&a->online)||ReadNoFence(&a->fault))return STATUS_DEVICE_NOT_READY;
+ return STATUS_SUCCESS;
+}
+static DXGKDDI_QUERYDEPENDENTENGINEGROUP QueryDependentEngineGroup;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY QueryDependentEngineGroup(HANDLE h,DXGKARG_QUERYDEPENDENTENGINEGROUP* p){
+ if(!h||!p||p->NodeOrdinal!=0||p->EngineOrdinal!=0)return STATUS_INVALID_PARAMETER;
+ p->DependentNodeOrdinalMask=1u;
+ return STATUS_SUCCESS;
+}
+static DXGKDDI_RESETFROMTIMEOUT ResetFromTimeout;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY ResetFromTimeout(HANDLE h){
+ if(!h)return STATUS_INVALID_PARAMETER;
+ InterlockedExchange(&static_cast<Adapter*>(h)->fault,1);
+ return Stop(h);
+}
+static DXGKDDI_RESTARTFROMTIMEOUT RestartFromTimeout;
+_Use_decl_annotations_
+static NTSTATUS APIENTRY RestartFromTimeout(HANDLE h){
+ if(!h)return STATUS_INVALID_PARAMETER;
+ return Restart(h);
+}
+static DXGKDDI_RESET_DEVICE ResetDevice;
+_Use_decl_annotations_
+static VOID APIENTRY ResetDevice(PVOID h){
+ if(!h)return;
+ InterlockedExchange(&static_cast<Adapter*>(h)->fault,1);
 }
 static VOID SetRootPt(HANDLE,const DXGKARG_SETROOTPAGETABLE*){}
 static SIZE_T GetRootPtSize(HANDLE,DXGKARG_GETROOTPAGETABLESIZE* p){
@@ -486,14 +559,18 @@ void InstallAdapter(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiBuildPagingBuffer=BuildPaging;
  d.DxgkDdiSubmitCommand=SubmitCmd;
  d.DxgkDdiSubmitCommandVirtual=SubmitCmdVirtual;
+ d.DxgkDdiPreemptCommand=PreemptCommand;
+ d.DxgkDdiCancelCommand=CancelCommand;
+ d.DxgkDdiResetEngine=ResetEngine;
+ d.DxgkDdiQueryDependentEngineGroup=QueryDependentEngineGroup;
  d.DxgkDdiQueryCurrentFence=QueryFence;
  d.DxgkDdiCalibrateGpuClock=CalibrateGpuClock;
  d.DxgkDdiQueryEngineStatus=QueryEngineStatus;
  d.DxgkDdiCollectDbgInfo=CollectDbgInfo;
  d.DxgkDdiSetRootPageTable=SetRootPt;
  d.DxgkDdiGetRootPageTableSize=GetRootPtSize;
- d.DxgkDdiResetFromTimeout=[](HANDLE h)->NTSTATUS{InterlockedExchange(&((Adapter*)h)->fault,1);return Stop(h);};
- d.DxgkDdiRestartFromTimeout=Restart;
- d.DxgkDdiResetDevice=[](PVOID h){InterlockedExchange(&((Adapter*)h)->fault,1);};
+ d.DxgkDdiResetFromTimeout=ResetFromTimeout;
+ d.DxgkDdiRestartFromTimeout=RestartFromTimeout;
+ d.DxgkDdiResetDevice=ResetDevice;
  d.DxgkDdiUnload=[](){};
 }

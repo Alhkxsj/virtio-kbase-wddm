@@ -46,7 +46,7 @@ struct VkbOpenAlloc {
  u32 magic; VkbAlloc* alloc; VkbDevice* dev; u64 gpuVa; bool attached,queryOnly;
  LIST_ENTRY link;
 };
-struct PendingFence { u32 fenceId,node,engine; };
+struct PendingFence { u32 fenceId,node,engine; bool preempt; };
 constexpr u32 kFenceQueueCap=256;
 struct Adapter {
  DXGKRNL_INTERFACE dx;

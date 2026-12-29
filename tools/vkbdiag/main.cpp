@@ -18,9 +18,37 @@ static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
 }
 #include "d3d_probe.h"
 #include "window_test.h"
+#include "d3d11_stress.h"
 #include "wsi_test.h"
+static int ClockProbe(D3DKMT_HANDLE adapter){
+ D3DKMT_QUERYCLOCKCALIBRATION c1{};
+ c1.hAdapter=adapter;
+ c1.NodeOrdinal=0;
+ c1.PhysicalAdapterIndex=0;
+ const NTSTATUS s1=D3DKMTQueryClockCalibration(&c1);
+ Sleep(10);
+ D3DKMT_QUERYCLOCKCALIBRATION c2{};
+ c2.hAdapter=adapter;
+ c2.NodeOrdinal=0;
+ c2.PhysicalAdapterIndex=0;
+ const NTSTATUS s2=D3DKMTQueryClockCalibration(&c2);
+ const bool ok=s1>=0&&s2>=0&&
+  c1.ClockData.GpuFrequency>0&&c2.ClockData.GpuFrequency>0&&
+  c1.ClockData.GpuClockCounter>0&&c1.ClockData.CpuClockCounter>0&&
+  c2.ClockData.GpuClockCounter>c1.ClockData.GpuClockCounter&&
+  c2.ClockData.CpuClockCounter>c1.ClockData.CpuClockCounter;
+ printf("{\"clockProbe\":%s,\"status1\":\"0x%08lx\",\"status2\":\"0x%08lx\","
+        "\"gpuFrequency\":%" PRIu64 ",\"gpuClock1\":%" PRIu64 ",\"gpuClock2\":%" PRIu64 ","
+        "\"cpuClock1\":%" PRIu64 ",\"cpuClock2\":%" PRIu64 "}\n",
+        ok?"true":"false",ULONG(s1),ULONG(s2),
+        uint64_t(c1.ClockData.GpuFrequency),
+        uint64_t(c1.ClockData.GpuClockCounter),uint64_t(c2.ClockData.GpuClockCounter),
+        uint64_t(c1.ClockData.CpuClockCounter),uint64_t(c2.ClockData.CpuClockCounter));
+ return ok?0:6;
+}
 int main(int argc,char** argv){
  if(argc==2&&!strcmp(argv[1],"--d3d11-window-test"))return runtime_probe::windowTest();
+ if(argc==2&&!strcmp(argv[1],"--d3d11-stress-test"))return runtime_probe::stressTest();
  if(argc==3&&!strcmp(argv[1],"--vk-wsi-test"))return panvk::wsiTest(argv[2]);
  if(argc==2&&!strcmp(argv[1],"--d3d11-probe"))return runtime_probe::run();
  if(argc==3&&!strcmp(argv[1],"--panvk-test"))return panvk::run(argv[2]);
@@ -32,9 +60,10 @@ int main(int argc,char** argv){
  Packet p{};p.h.size=sizeof p;p.h.major=1;
  bool child=(argc==4||(argc==5&&!strcmp(argv[4],"surface")))&&!strcmp(argv[1],"--phase2-child");
  bool umdLive=argc==2&&!strcmp(argv[1],"--umd11-live");
+ bool clockProbe=argc==2&&!strcmp(argv[1],"--clock-probe");
  bool image=argc==2&&!strcmp(argv[1],"--surface-test");
  bool phaseTest=image||(argc==2&&!strcmp(argv[1],"--phase2-test"));
- if(child||umdLive||phaseTest||(argc==2&&!strcmp(argv[1],"--info")))p.h.op=VKB_ESC_QUERY_INFO;
+ if(child||umdLive||clockProbe||phaseTest||(argc==2&&!strcmp(argv[1],"--info")))p.h.op=VKB_ESC_QUERY_INFO;
  else if(argc==2&&!strcmp(argv[1],"--arena-probe"))p.h.op=VKB_ESC_PROBE_ARENA;
  else if(argc==3&&!strcmp(argv[1],"--nop-bench")){
   if(!ParseCount(argv[2],100000,&p.count))return 2;
@@ -68,6 +97,7 @@ int main(int argc,char** argv){
   if(rc==5&&D3DKMTQueryAdapterInfo(&q)>=0&&D3DKMTEscape(&e)>=0&&p.capset==6){
    if(child)rc=phase2::Child(a.hAdapter,argv[2],argv[3],argc==5);
    else if(umdLive)rc=umd_live::Run(a.hAdapter);
+   else if(clockProbe)rc=ClockProbe(a.hAdapter);
    else if(phaseTest)rc=phase2::Run(a.hAdapter,image);else{
    printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%" PRIu64 ",%" PRIu64 ",%" PRIu64 "],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%" PRIx64 "\"}\n",
     ULONG(a.AdapterLuid.HighPart),a.AdapterLuid.LowPart,
