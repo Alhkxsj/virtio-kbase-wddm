@@ -94,7 +94,8 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
  *(USHORT*)(p+4100+2*(q.avail%q.n))=0;
  KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
  Write16(a->notify+q.notify,0);
- if(WaitForCompletion(a,q,50000000ULL)){
+ // 15 s wall-clock budget avoids false faults under 8-vCPU boot/kbase free spikes.
+ if(WaitForCompletion(a,q,150000000ULL)){
   auto rsp=reinterpret_cast<const Header*>(p+16384);
   if(a->fault||q.length<sizeof(Header)||rsp->fence!=h->fence||!VkbRetirePrefix(a,h->fence))return false;
   return rsp->type==expect;
@@ -122,6 +123,6 @@ bool TransferCursor(Adapter*a,void* req,ULONG bytes){
  *(USHORT*)(p+4100+2*(q.avail%q.n))=0;
  KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
  Write16(a->notify+q.notify,1);
- if(WaitForCompletion(a,q,20000000ULL))return !a->fault;
+ if(WaitForCompletion(a,q,50000000ULL))return !a->fault;
  InterlockedExchange(&a->fault,1);return false;
 }
