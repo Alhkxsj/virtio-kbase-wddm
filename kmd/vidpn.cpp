@@ -115,14 +115,17 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
  auto* al=(VkbAlloc*)p->hAllocation;
- if(al&&al->resId){
+ if(al&&al->magic==kAllocMagic&&al->resId){
   if(KeGetCurrentIrql()==PASSIVE_LEVEL){
    KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
    a->activePrimary=al;
    if(a->visible&&a->online&&!a->fault)ApplyScanout(a,al,true);
    KeReleaseMutex(&a->lock,FALSE);
+   NotifyVsync(a);
   }else{
-   SignalFlip(a,al);
+   a->activePrimary=al;
+   VkbFlipInfo fi{al->resId,al->width,al->height,al->stride,al->format};
+   SignalFlip(a,fi);
   }
  }
  return STATUS_SUCCESS;

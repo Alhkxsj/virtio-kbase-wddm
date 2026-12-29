@@ -19,12 +19,16 @@ struct VkbAllocPriv {
 };
 constexpr u32 kAllocMagic=0x31424B56u;
 struct VkbAlloc {
+ u32 magic;
  bool primary;
  u32 width,height,stride,format,fourcc,vidPnSourceId;
  u64 size;
  u32 hostBoId,resId;
  u64 gpuVa;
  D3DDDIFORMAT d3dFmt;
+};
+struct VkbFlipInfo {
+ u32 resId,width,height,stride,format;
 };
 struct Adapter {
  DXGKRNL_INTERFACE dx;
@@ -42,8 +46,8 @@ struct Adapter {
  u64 issued,prefix;
  Packet info;
  VkbAlloc* activePrimary;
- PVOID volatile pendingPrimary;
- volatile LONG flipPending,workerStop,vsyncEnabled;
+ VkbFlipInfo pendingFlip;
+ volatile LONG flipPending,flipSeq,workerStop,vsyncEnabled;
  KEVENT flipEvent;
  PVOID workerObj;
 };
@@ -70,7 +74,8 @@ bool RunScanoutTest(Adapter*,u32 count,u32* completed,u64* lastVa,u32* lastRes);
 bool RunCursorTest(Adapter*,u32 count,u32* completed);
 NTSTATUS StartWorker(Adapter*);
 void StopWorker(Adapter*);
-void SignalFlip(Adapter*,VkbAlloc*);
+void SignalFlip(Adapter*,const VkbFlipInfo&);
+void NotifyVsync(Adapter*);
 void InstallVidpn(DRIVER_INITIALIZATION_DATA&);
 void InstallAdapter(DRIVER_INITIALIZATION_DATA&);
 void InstallAlloc(DRIVER_INITIALIZATION_DATA&);

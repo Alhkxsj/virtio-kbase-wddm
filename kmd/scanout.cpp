@@ -76,24 +76,28 @@ bool FlushScanout(Adapter*a,u32 resId,u32 x,u32 y,u32 w,u32 h){
  ResourceFlush rf{{0x104,0,0,0},{x,y,w,h},resId,0};
  return Transfer(a,&rf,sizeof rf,0x1100);
 }
-bool ApplyScanout(Adapter*a,VkbAlloc* al,bool visible){
+static bool ApplyScanoutRaw(Adapter*a,u32 resId,u32 w,u32 h,u32 stride,u32 fmt,bool visible){
  if(!a->online||a->fault)return false;
  SetScanoutBlob ss{};
  ss.h.type=0x10d;
- if(!visible||!al||!al->resId){
+ if(!visible||!resId||!w||!h){
   ss.scanout=0;ss.res=0;
   a->info.activePrimaryResId=0;
   return Transfer(a,&ss,sizeof ss,0x1100);
  }
- ss.r={0,0,al->width,al->height};
- ss.scanout=0;ss.res=al->resId;
- ss.width=al->width;ss.height=al->height;
- ss.format=al->format;
- ss.strides[0]=al->stride;
+ ss.r={0,0,w,h};
+ ss.scanout=0;ss.res=resId;
+ ss.width=w;ss.height=h;
+ ss.format=fmt;
+ ss.strides[0]=stride;
  ss.offsets[0]=0;
  if(!Transfer(a,&ss,sizeof ss,0x1100))return false;
- a->info.activePrimaryResId=al->resId;
- return FlushScanout(a,al->resId,0,0,al->width,al->height);
+ a->info.activePrimaryResId=resId;
+ return FlushScanout(a,resId,0,0,w,h);
+}
+bool ApplyScanout(Adapter*a,VkbAlloc* al,bool visible){
+ if(!visible||!al||!al->resId)return ApplyScanoutRaw(a,0,0,0,0,0,false);
+ return ApplyScanoutRaw(a,al->resId,al->width,al->height,al->stride,al->format,true);
 }
 bool RunScanoutTest(Adapter*a,u32 count,u32* completed,u64* lastVa,u32* lastRes){
  if(!count||count>500||!a->online||a->fault)return false;
@@ -149,24 +153,27 @@ static BOOLEAN NotifyVsyncRoutine(PVOID param){
  }
  return TRUE;
 }
+void NotifyVsync(Adapter*a){
+ if(a->online&&InterlockedCompareExchange(&a->vsyncEnabled,0,0)){
+  BOOLEAN ret=FALSE;
+  a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyVsyncRoutine,a,0,&ret);
+ }
+}
 static VOID WorkerMain(PVOID ctx){
  auto* a=(Adapter*)ctx;
  for(;;){
   KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,nullptr);
   if(InterlockedCompareExchange(&a->workerStop,0,0))break;
-  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
-  VkbAlloc* target=(VkbAlloc*)InterlockedExchangePointer(&a->pendingPrimary,nullptr);
-  if(a->online&&!a->fault){
-   if(target){
-    a->activePrimary=target;
-    if(a->visible)ApplyScanout(a,target,true);
+  VkbFlipInfo req{};
+  if(InterlockedExchange(&a->flipSeq,0)){
+   req=a->pendingFlip;
+   KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
+   if(a->online&&!a->fault&&a->visible&&req.resId){
+    ApplyScanoutRaw(a,req.resId,req.width,req.height,req.stride,req.format,true);
    }
+   KeReleaseMutex(&a->lock,FALSE);
   }
-  KeReleaseMutex(&a->lock,FALSE);
-  if(a->online&&InterlockedCompareExchange(&a->vsyncEnabled,0,0)){
-   BOOLEAN ret=FALSE;
-   a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyVsyncRoutine,a,0,&ret);
-  }
+  NotifyVsync(a);
  }
  PsTerminateSystemThread(STATUS_SUCCESS);
 }
@@ -189,8 +196,10 @@ void StopWorker(Adapter*a){
  ObDereferenceObject(a->workerObj);
  a->workerObj=nullptr;
 }
-void SignalFlip(Adapter*a,VkbAlloc* al){
- InterlockedExchangePointer(&a->pendingPrimary,al);
+void SignalFlip(Adapter*a,const VkbFlipInfo& info){
+ a->pendingFlip=info;
+ KeMemoryBarrier();
+ InterlockedExchange(&a->flipSeq,1);
  KIRQL irql=KeGetCurrentIrql();
  if(irql<=DISPATCH_LEVEL){
   KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);

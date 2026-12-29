@@ -97,6 +97,7 @@ static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION* p){
    }
    return STATUS_INSUFFICIENT_RESOURCES;
   }
+  al->magic=kAllocMagic;
   al->d3dFmt=D3DDDIFMT_A8R8G8B8;
   al->vidPnSourceId=D3DDDI_ID_UNINITIALIZED;
   if(info.pPrivateDriverData&&info.PrivateDriverDataSize>=sizeof(VkbAllocPriv)){
@@ -150,12 +151,13 @@ static NTSTATUS DestroyAlloc(HANDLE ctx,const DXGKARG_DESTROYALLOCATION* p){
  auto* a=(Adapter*)ctx;
  for(UINT i=0;i<p->NumAllocations;i++){
   auto* al=(VkbAlloc*)p->pAllocationList[i];
-  if(!al)continue;
+  if(!al||al->magic!=kAllocMagic)continue;
   if(al->resId||al->hostBoId||a->activePrimary==al){
    KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
    DestroyDmaHeapScanout(a,al);
    KeReleaseMutex(&a->lock,FALSE);
   }
+  al->magic=0;
   ExFreePool(al);
  }
  return STATUS_SUCCESS;
@@ -163,6 +165,7 @@ static NTSTATUS DestroyAlloc(HANDLE ctx,const DXGKARG_DESTROYALLOCATION* p){
 static NTSTATUS DescribeAlloc(HANDLE,DXGKARG_DESCRIBEALLOCATION* p){
  if(!p||!p->hAllocation)return STATUS_INVALID_PARAMETER;
  auto* al=(VkbAlloc*)p->hAllocation;
+ if(al->magic!=kAllocMagic)return STATUS_INVALID_PARAMETER;
  p->Width=al->width?al->width:1280;
  p->Height=al->height?al->height:720;
  p->Format=al->d3dFmt;
@@ -173,10 +176,15 @@ static NTSTATUS DescribeAlloc(HANDLE,DXGKARG_DESCRIBEALLOCATION* p){
  p->Rotation=D3DDDI_ROTATION_IDENTITY;
  return STATUS_SUCCESS;
 }
-static NTSTATUS OpenAlloc(HANDLE,const DXGKARG_OPENALLOCATION* p){
- if(!p)return STATUS_INVALID_PARAMETER;
+static NTSTATUS OpenAlloc(HANDLE hDevice,const DXGKARG_OPENALLOCATION* p){
+ if(!hDevice||!p)return STATUS_INVALID_PARAMETER;
+ auto* a=(Adapter*)hDevice;
  for(UINT i=0;i<p->NumAllocations;i++){
-  p->pOpenAllocation[i].hDeviceSpecificAllocation=(HANDLE)(ULONG_PTR)p->pOpenAllocation[i].hAllocation;
+  DXGKARGCB_GETHANDLEDATA ghd{};
+  ghd.hObject=p->pOpenAllocation[i].hAllocation;
+  ghd.Type=DXGK_HANDLE_ALLOCATION;
+  ghd.Flags.Value=0;
+  p->pOpenAllocation[i].hDeviceSpecificAllocation=a->dx.DxgkCbGetHandleData(&ghd);
  }
  return STATUS_SUCCESS;
 }
