@@ -105,8 +105,10 @@ static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p
  AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
  DeviceLock guard(a);
  a->visible=p->Visible!=FALSE;
- if(a->online&&!a->fault&&a->activePrimary&&!ApplyScanout(a,a->activePrimary,a->visible))
-  return STATUS_IO_DEVICE_ERROR;
+ if(a->online&&!a->fault&&a->activePrimary){
+  if(a->visible&&!EnsureScanout(a,a->activePrimary))return STATUS_IO_DEVICE_ERROR;
+  if(!ApplyScanout(a,a->activePrimary,a->visible))return STATUS_IO_DEVICE_ERROR;
+ }
  return STATUS_SUCCESS;
 }
 static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
@@ -122,9 +124,10 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  {
   DeviceLock guard(a);
   auto al=Allocation(a,p->hAllocation);
-  if(!al||!al->primary||!al->resId||!al->dxgiFormat)return STATUS_INVALID_PARAMETER;
+  if(!al||!al->primary||!al->dxgiFormat)return STATUS_INVALID_PARAMETER;
   InterlockedExchangePointer(&a->pendingFlip,nullptr);
   if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
+  if(!EnsureScanout(a,al))return STATUS_DEVICE_NOT_READY;
   if(a->visible){
    if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;
    shown=true;

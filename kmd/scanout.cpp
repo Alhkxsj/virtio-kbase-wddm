@@ -93,6 +93,12 @@ static bool ApplyScanoutRaw(Adapter*a,u32 resId,u32 w,u32 h,u32 stride,u32 fmt,b
  if(!Transfer(a,&ss,sizeof ss,0x1100))return false;
  return FlushScanout(a,resId,0,0,w,h);
 }
+bool EnsureScanout(Adapter*a,VkbAlloc* al){
+ if(!a||!a->online||a->fault||!al||!al->primary||!al->dxgiFormat)return false;
+ if(al->resId)return true;
+ // Adapter-owned standard primary surfaces can survive D3->D0 or TDR reset; re-create host scanout lazily.
+ return !al->ownerDev&&CreateDmaHeapScanout(a,al);
+}
 bool ApplyScanout(Adapter*a,const VkbAlloc* al,bool visible){
  if(visible&&(!al||!al->resId||!al->width||!al->height))return false;
  if(!visible)return ApplyScanoutRaw(a,0,0,0,0,0,false);
@@ -177,7 +183,7 @@ static VOID WorkerMain(PVOID ctx){
    auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
    if(!token)continue;
    auto al=Allocation(a,token);
-   if(!al||!al->primary||!al->resId||!al->dxgiFormat)continue;
+   if(!EnsureScanout(a,al))continue;
    if(a->visible)shown=ApplyScanout(a,al,true);
    if(!a->visible||shown)SetActivePrimary(a,al);
   }

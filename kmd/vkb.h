@@ -100,6 +100,7 @@ void Drain(Adapter*,Queue&);
 bool VkbRetirePrefix(Adapter* a,u64 n);
 bool CreateDmaHeapScanout(Adapter*,VkbAlloc*);
 void DestroyDmaHeapScanout(Adapter*,VkbAlloc*);
+bool EnsureScanout(Adapter*,VkbAlloc*);
 bool ApplyScanout(Adapter*,const VkbAlloc*,bool visible);
 bool FlushScanout(Adapter*,u32 resId,u32 x,u32 y,u32 w,u32 h);
 bool RunScanoutTest(Adapter*,u32 count,u32* completed,u64* lastVa,u32* lastRes);

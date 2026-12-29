@@ -69,6 +69,9 @@ static NTSTATUS Restart(PVOID ctx){
   DeviceLock guard(a);
   if(a->online)return STATUS_SUCCESS;
   a->fault=0;a->prefix=a->issued=a->seq=0;
+  InterlockedExchange(&a->pending,0);
+  InterlockedExchange(&a->flipPending,0);
+  InterlockedExchange(&a->lastBindFail,0);
   TraceReg(L"TraceStage",2);
   s=Pci(a);
   TraceReg(L"TracePci",(ULONG)s);

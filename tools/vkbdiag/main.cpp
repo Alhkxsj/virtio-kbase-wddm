@@ -19,6 +19,7 @@ static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
 #include "d3d_probe.h"
 #include "window_test.h"
 #include "d3d11_stress.h"
+#include "d2d_soak.h"
 #include "wsi_test.h"
 static int ClockProbe(D3DKMT_HANDLE adapter){
  D3DKMT_QUERYCLOCKCALIBRATION c1{};
@@ -49,6 +50,8 @@ static int ClockProbe(D3DKMT_HANDLE adapter){
 int main(int argc,char** argv){
  if(argc==2&&!strcmp(argv[1],"--d3d11-window-test"))return runtime_probe::windowTest();
  if(argc==2&&!strcmp(argv[1],"--d3d11-stress-test"))return runtime_probe::stressTest();
+ if(argc==2&&!strcmp(argv[1],"--d2d-test"))return runtime_probe::d2dTest();
+ if(argc==2&&!strcmp(argv[1],"--soak-test"))return runtime_probe::soakTest();
  if(argc==3&&!strcmp(argv[1],"--vk-wsi-test"))return panvk::wsiTest(argv[2]);
  if(argc==2&&!strcmp(argv[1],"--d3d11-probe"))return runtime_probe::run();
  if(argc==3&&!strcmp(argv[1],"--panvk-test"))return panvk::run(argv[2]);
