@@ -13,6 +13,7 @@ jobs:
           ref: 143420888e49f98ba8b0ed1977c48466ccc2b8f8
           path: host
       - run: g++ -std=c++17 -DHOST_CHECK -Ihost/include tests/abi_layout.cpp -o abi && ./abi
+      - run: g++ -std=c++17 -Wall -Werror tests/umd_layout.cpp -o layout && ./layout
       - run: cc -std=c11 -Wall -Werror tests/abi_c.c -o abi-c && ./abi-c
   build-wddm-arm64:
     runs-on: windows-2025
@@ -42,7 +43,7 @@ jobs:
           }
           $c=Import-Certificate -FilePath vkbase.cer -CertStoreLocation Cert:\LocalMachine\Root
           try{
-            foreach($f in 'vkbase_kmd.sys','vkbdiag.exe','vkbase.cat'){
+            foreach($f in 'vkbase_kmd.sys','vkbdiag.exe','vkbase_umd11.dll','vkbase.cat'){
               $s=Get-AuthenticodeSignature $f
               if($s.Status -ne 'Valid' -or $s.SignerCertificate.Thumbprint -ne $c.Thumbprint){throw "$f $($s.Status)"}
               if($f -like '*.cat'){continue}
@@ -51,4 +52,6 @@ jobs:
             }
             ./vkbdiag.exe --self-test
             if($LASTEXITCODE){throw 'ABI'}
+            ./vkbdiag.exe --umd11-smoke
+            if($LASTEXITCODE){throw 'UMD smoke'}
           }finally{Remove-Item "Cert:\LocalMachine\Root\$($c.Thumbprint)" -ErrorAction SilentlyContinue}

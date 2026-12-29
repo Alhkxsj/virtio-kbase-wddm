@@ -1,0 +1,4 @@
+LIBRARY vkbase_umd11
+EXPORTS
+ OpenAdapter10
+ OpenAdapter10_2

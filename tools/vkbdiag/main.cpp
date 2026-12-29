@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include "../../include/vkb_abi.h"
 #include "phase2.h"
+#include "../../tests/umd_smoke.h"
 static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
  char* end=nullptr;
  unsigned long v=strtoul(s,&end,10);
@@ -13,6 +14,7 @@ static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
  return true;
 }
 int main(int argc,char** argv){
+ if(argc==2&&!strcmp(argv[1],"--umd11-smoke"))return smoke::run();
  if(argc==2&&!strcmp(argv[1],"--self-test")){
   if(!Golden())return 1;
   puts("{\"abi\":1,\"passed\":true}");return 0;
