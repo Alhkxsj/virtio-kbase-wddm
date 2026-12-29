@@ -3,9 +3,9 @@ static NTSTATUS Relations(PVOID,DXGK_CHILD_DESCRIPTOR* children,ULONG bytes){
  TraceReg(L"TraceRel",bytes);
  if(bytes<2*sizeof(*children))return STATUS_BUFFER_TOO_SMALL;
  RtlZeroMemory(children,bytes);
- children->ChildDeviceType=TypeVideoOutput;children->ChildUid=1;
- children->ChildCapabilities.HpdAwareness=HpdAwarenessAlwaysConnected;
- children->ChildCapabilities.Type.VideoOutput.InterfaceTechnology=D3DKMDT_VOT_INTERNAL;
+ children->ChildDeviceType=TypeVideoOutput;children->ChildUid=0;
+ children->ChildCapabilities.HpdAwareness=HpdAwarenessInterruptible;
+ children->ChildCapabilities.Type.VideoOutput.InterfaceTechnology=D3DKMDT_VOT_OTHER;
  children->ChildCapabilities.Type.VideoOutput.MonitorOrientationAwareness=D3DKMDT_MOA_NONE;
  children->ChildCapabilities.Type.VideoOutput.SupportsSdtvModes=FALSE;
  TraceReg(L"TraceStage",10);
@@ -13,7 +13,7 @@ static NTSTATUS Relations(PVOID,DXGK_CHILD_DESCRIPTOR* children,ULONG bytes){
 }
 static NTSTATUS Child(PVOID,DXGK_CHILD_STATUS* c,BOOLEAN){
  TraceReg(L"TraceStage",11);
- if(c->ChildUid!=1)return STATUS_INVALID_PARAMETER;
+ if(c->ChildUid!=0)return STATUS_INVALID_PARAMETER;
  if(c->Type==StatusConnection){c->HotPlug.Connected=TRUE;return STATUS_SUCCESS;}
  if(c->Type==StatusRotation){c->Rotation.Angle=0;return STATUS_SUCCESS;}
  return STATUS_NOT_SUPPORTED;
@@ -49,7 +49,7 @@ static NTSTATUS Topology(Adapter*a,D3DKMDT_HVIDPN h,const DXGK_VIDPN_INTERFACE**
  const D3DKMDT_VIDPN_PRESENT_PATH* path;
  s=ti->pfnAcquireFirstPathInfo(t,&path);
  if(!NT_SUCCESS(s))return s;
- bool valid=path->VidPnSourceId==0&&path->VidPnTargetId==1;
+ bool valid=path->VidPnSourceId==0&&path->VidPnTargetId==0;
  ti->pfnReleasePathInfo(t,path);
  return valid?STATUS_SUCCESS:STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
 }
@@ -79,7 +79,7 @@ static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
  if(p->EnumPivotType!=D3DKMDT_EPT_VIDPNTARGET){
   const DXGK_VIDPNTARGETMODESET_INTERFACE* i;
   D3DKMDT_HVIDPNTARGETMODESET set;
-  s=v->pfnCreateNewTargetModeSet(h,1,&set,&i);
+  s=v->pfnCreateNewTargetModeSet(h,0,&set,&i);
   if(!NT_SUCCESS(s))return s;
   D3DKMDT_VIDPN_TARGET_MODE* m;
   s=i->pfnCreateNewModeInfo(set,&m);
@@ -88,14 +88,14 @@ static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
    s=i->pfnAddMode(set,m);
    if(!NT_SUCCESS(s))i->pfnReleaseModeInfo(set,m);
   }
-  if(NT_SUCCESS(s))s=v->pfnAssignTargetModeSet(h,1,set);
+  if(NT_SUCCESS(s))s=v->pfnAssignTargetModeSet(h,0,set);
   if(!NT_SUCCESS(s))v->pfnReleaseTargetModeSet(h,set);
  }
  return s;
 }
 void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiQueryChildRelations=Relations;d.DxgkDdiQueryChildStatus=Child;
- d.DxgkDdiQueryDeviceDescriptor=[](PVOID,ULONG,DXGK_DEVICE_DESCRIPTOR*)->NTSTATUS{return STATUS_GRAPHICS_CHILD_DESCRIPTOR_NOT_SUPPORTED;};
+ d.DxgkDdiQueryDeviceDescriptor=[](PVOID,ULONG uid,DXGK_DEVICE_DESCRIPTOR*)->NTSTATUS{TraceReg(L"TraceDesc",uid+1);return STATUS_GRAPHICS_CHILD_DESCRIPTOR_NOT_SUPPORTED;};
  d.DxgkDdiRecommendMonitorModes=MonitorModes;
  d.DxgkDdiIsSupportedVidPn=[](HANDLE a,DXGKARG_ISSUPPORTEDVIDPN* p)->NTSTATUS{
  const DXGK_VIDPN_INTERFACE* v;SIZE_T count=0;
@@ -104,7 +104,7 @@ void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiEnumVidPnCofuncModality=Modes;
  d.DxgkDdiCommitVidPn=[](HANDLE,const DXGKARG_COMMITVIDPN* p)->NTSTATUS{return p->AffectedVidPnSourceId==0?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
  d.DxgkDdiUpdateActiveVidPnPresentPath=[](HANDLE,const DXGKARG_UPDATEACTIVEVIDPNPRESENTPATH* p)->NTSTATUS{
-  return (p&&p->VidPnPresentPathInfo.VidPnSourceId==0&&p->VidPnPresentPathInfo.VidPnTargetId==1)?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
+  return (p&&p->VidPnPresentPathInfo.VidPnSourceId==0&&p->VidPnPresentPathInfo.VidPnTargetId==0)?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
  d.DxgkDdiQueryVidPnHWCapability=[](HANDLE,DXGKARG_QUERYVIDPNHWCAPABILITY* p)->NTSTATUS{
   if(!p)return STATUS_INVALID_PARAMETER;
   p->VidPnHWCaps.DriverRotation=0;p->VidPnHWCaps.DriverScaling=0;p->VidPnHWCaps.DriverCloning=0;
