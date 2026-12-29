@@ -30,6 +30,7 @@ inline int stressTest(){
  TestWindow w;
  UINT presents=0;
  UINT resizes=0;
+ uint32_t lastBg=0,lastRed=0,lastMid=0;
  bool eventQueryOk=false;
  const char* step="Setup";
  ComPtr<ID3D11Device> dev;
@@ -268,6 +269,7 @@ inline int stressTest(){
     const uint32_t bgPx=pixel(2,2);
     const uint32_t redPx=pixel(width/2,(height*825u)/1000u);
     const uint32_t midPx=pixel(width/2,height/2);
+    lastBg=bgPx;lastRed=redPx;lastMid=midPx;
     ctx->Unmap(read.Get(),0);
 
     auto chB=[](uint32_t px){return px&0xffu;};
@@ -309,8 +311,9 @@ inline int stressTest(){
  const bool umd=GetModuleHandleW(L"vkbase_d3d11.dll")!=nullptr;
  const bool warp=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
  printf("{\"result\":\"0x%08lx\",\"step\":\"%s\",\"presents\":%u,\"resizes\":%u,"
+        "\"bg\":\"0x%08x\",\"red\":\"0x%08x\",\"mid\":\"0x%08x\","
         "\"eventQueryOk\":%s,\"umdLoaded\":%s,\"warpLoaded\":%s}\n",
-        ULONG(result),step,presents,resizes,
+        ULONG(result),step,presents,resizes,lastBg,lastRed,lastMid,
         eventQueryOk?"true":"false",umd?"true":"false",warp?"true":"false");
  return result==S_OK&&presents==8&&resizes==2&&eventQueryOk&&umd&&!warp?0:1;
 }
