@@ -5,7 +5,7 @@
 #include "../umd11/channel.h"
 namespace smoke {
 inline bool test(HMODULE dll){
- auto load=[dll](const char* n){return reinterpret_cast<PFND3D10DDI_OPENADAPTER>(GetProcAddress(dll,n));};
+ auto load=[dll](const char* n){auto p=GetProcAddress(dll,n);PFND3D10DDI_OPENADAPTER f{};memcpy(&f,&p,sizeof f);return f;};
  auto legacy=load("OpenAdapter10"),open=load("OpenAdapter10_2");
  if(!legacy||!open)return false;
  D3D10DDIARG_OPENADAPTER a{};
@@ -80,7 +80,8 @@ inline bool test(HMODULE dll){
   p->pData=mck.pixels[p->hAllocation-1];++mck.locked;return S_OK;
  };
  cb.pfnUnlockCb=[](HANDLE,const D3DDDICB_UNLOCK*)->HRESULT{
-  if(!mck.locked)return E_FAIL;--mck.locked;return S_OK;
+  if(!mck.locked)return E_FAIL;
+  --mck.locked;return S_OK;
  };
  DXGI_DDI_BASE_CALLBACKS callbacks{};
  callbacks.pfnPresentCb=[](HANDLE,DXGIDDICB_PRESENT* p)->HRESULT{

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include "../../include/vkb_abi.h"
 #include "phase2.h"
+#include "panvk_test.h"
 #include "../../tests/umd_smoke.h"
 static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
  char* end=nullptr;
@@ -14,6 +15,7 @@ static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
  return true;
 }
 int main(int argc,char** argv){
+ if(argc==3&&!strcmp(argv[1],"--panvk-test"))return panvk::run(argv[2]);
  if(argc==2&&!strcmp(argv[1],"--umd11-smoke"))return smoke::run();
  if(argc==2&&!strcmp(argv[1],"--self-test")){
   if(!Golden())return 1;

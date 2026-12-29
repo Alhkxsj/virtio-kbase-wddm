@@ -43,7 +43,7 @@ $exports=dumpbin /exports vkbase_umd11.dll
 $exports | Out-Host
 $names=@($exports | Where-Object {$_ -match '^\s*\d+\s+[0-9a-f]+\s+[0-9a-f]{8}\s+\S+'} | ForEach-Object {($_.Trim() -split '\s+')[3]})
 if(($names -join ',') -cne 'OpenAdapter10,OpenAdapter10_2'){throw 'UMD exports'}
-cl /nologo /std:c++17 /EHsc /MT $opt @ddi "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib advapi32.lib
+cl /nologo /std:c++17 /EHsc /W4 /WX /external:anglebrackets /external:W0 /MT $opt @ddi "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib advapi32.lib
 Remove-Item *.obj
 Copy-Item "$root/package/*" .
 & "$wdk/InfVerif.exe" /w vkbase.inf
