@@ -1,5 +1,12 @@
 name: WDDM
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      mesa_run_id:
+        description: Successful mesa-virtio main run ID
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -57,3 +64,24 @@ jobs:
             ./vkbdiag.exe --umd11-smoke
             if($LASTEXITCODE){throw 'UMD smoke'}
           }finally{Remove-Item "Cert:\LocalMachine\Root\$($c.Thumbprint)" -ErrorAction SilentlyContinue}
+  build-full-package:
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch matching Mesa ARM64 artifacts
+        env:
+          GH_TOKEN: ${{ secrets.MESA_ACTIONS_TOKEN || github.token }}
+          MESA_RUN: ${{ inputs.mesa_run_id }}
+        run: ./ci/fetch-mesa.ps1
+      - name: Validate full INF and test-sign package
+        run: |
+          ./ci/build.ps1 -TestSign -D3dUmdPath mesa/panvk/vkbase_d3d11.dll -PanvkDir mesa/panvk -WglDir mesa/panfrost-wgl
+          Rename-Item dist/vkbase-wddm-arm64-release.zip vkbase-wddm-arm64-full.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vkbase-wddm-arm64-full
+          path: dist/vkbase-wddm-arm64-full.zip
+          if-no-files-found: error

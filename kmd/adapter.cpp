@@ -81,6 +81,7 @@ static NTSTATUS Restart(PVOID ctx){
   if(NT_SUCCESS(s))s=StartWorker(a);
   if(!NT_SUCCESS(s))Shutdown(a);
   else{
+   a->visible=true; // Honor address updates before the first visibility callback.
    InterlockedExchange(&a->online,1);
    TraceReg(L"TraceStage",4);
    TraceReg(L"TraceGpuId",a->info.gpu);

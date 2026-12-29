@@ -16,7 +16,11 @@ static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
  return true;
 }
 #include "d3d_probe.h"
+#include "window_test.h"
+#include "wsi_test.h"
 int main(int argc,char** argv){
+ if(argc==2&&!strcmp(argv[1],"--d3d11-window-test"))return runtime_probe::windowTest();
+ if(argc==3&&!strcmp(argv[1],"--vk-wsi-test"))return panvk::wsiTest(argv[2]);
  if(argc==2&&!strcmp(argv[1],"--d3d11-probe"))return runtime_probe::run();
  if(argc==3&&!strcmp(argv[1],"--panvk-test"))return panvk::run(argv[2]);
  if(argc==2&&!strcmp(argv[1],"--umd11-smoke"))return smoke::run();

@@ -96,7 +96,8 @@ static bool ApplyScanoutRaw(Adapter*a,u32 resId,u32 w,u32 h,u32 stride,u32 fmt,b
  return FlushScanout(a,resId,0,0,w,h);
 }
 bool ApplyScanout(Adapter*a,VkbAlloc* al,bool visible){
- if(!visible||!al||!al->resId)return ApplyScanoutRaw(a,0,0,0,0,0,false);
+ if(visible&&(!al||!al->resId||!al->width||!al->height))return false;
+ if(!visible)return ApplyScanoutRaw(a,0,0,0,0,0,false);
  return ApplyScanoutRaw(a,al->resId,al->width,al->height,al->stride,al->format,true);
 }
 bool RunScanoutTest(Adapter*a,u32 count,u32* completed,u64* lastVa,u32* lastRes){
@@ -164,12 +165,13 @@ static VOID WorkerMain(PVOID ctx){
  for(;;){
   KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,nullptr);
   if(InterlockedCompareExchange(&a->workerStop,0,0))break;
-  auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
-  if(!token)continue;
   bool shown=false;
   {
    DeviceLock guard(a);
    if(!a->online||a->fault)continue;
+   // Serialize dequeue with passive flips so an older token cannot win.
+   auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
+   if(!token)continue;
    auto al=Allocation(a,token);
    if(!al||!al->primary||!al->resId||!al->dxgiFormat)continue;
    if(!a->visible||(shown=ApplyScanout(a,al,true)))a->activePrimary=al;

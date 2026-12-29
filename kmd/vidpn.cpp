@@ -105,7 +105,7 @@ static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p
  AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
  DeviceLock guard(a);
  a->visible=p->Visible!=FALSE;
- if(a->online&&!a->fault&&!ApplyScanout(a,a->visible?a->activePrimary:nullptr,a->visible))
+ if(a->online&&!a->fault&&a->activePrimary&&!ApplyScanout(a,a->activePrimary,a->visible))
   return STATUS_IO_DEVICE_ERROR;
  return STATUS_SUCCESS;
 }

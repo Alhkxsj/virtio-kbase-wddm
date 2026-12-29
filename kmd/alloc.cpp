@@ -158,9 +158,9 @@ VkbAlloc* Allocation(Adapter*a,HANDLE h){
  return nullptr;
 }
 NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
- AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
+ AdapterPin lifetime(a);if(!lifetime.a)return STATUS_SUCCESS;
  auto& n=p->NotifyResidency;
- if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_SUCCESS;
  DeviceLock guard(a);
  auto al=Allocation(a,n.hAllocation);
  if(!al||al->kind!=VKB_ALLOC_ARENA_BO)return STATUS_SUCCESS;
@@ -169,7 +169,7 @@ NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
   return STATUS_SUCCESS;
  }
  u64 off=n.PhysicalAddress.SegmentOffset;
- if(n.PhysicalAddress.SegmentId!=2||off%PAGE_SIZE||off>ArenaBytes(a)||al->size>ArenaBytes(a)-off)return STATUS_INVALID_PARAMETER;
+ if(n.PhysicalAddress.SegmentId!=2||off%PAGE_SIZE||off>ArenaBytes(a)||al->size>ArenaBytes(a)-off)return STATUS_SUCCESS;
  if(al->resId&&al->arenaOff==off+kArenaBase)return STATUS_SUCCESS;
  if(al->resId)Unbind(al);
  // NotifyResidency failure triggers fatal 0x10E(0xB) in dxgmms2; leave resId=0
@@ -449,7 +449,8 @@ static NTSTATUS DescribeAlloc(HANDLE ctx,DXGKARG_DESCRIBEALLOCATION* p){
 static NTSTATUS PresentDdi(HANDLE,DXGKARG_PRESENT* p){
  if(!p)return STATUS_INVALID_PARAMETER;
  // VidPn owns flip timing. Never switch scanout while constructing DMA.
- if(!p->Flags.Flip)return STATUS_NOT_SUPPORTED;
+ // Mesa flushes rendering before pfnPresentCb for both present models.
+ if(!p->Flags.Flip&&!p->Flags.Blt)return STATUS_NOT_SUPPORTED;
  if(!p->pDmaBuffer||p->DmaSize<sizeof(u32))return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
  if(p->pDmaBuffer&&p->DmaSize>=sizeof(u32)){
   *(u32*)p->pDmaBuffer=0;

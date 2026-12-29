@@ -34,11 +34,13 @@ struct Probe {
  void check(VkResult r){if(r)throw Failure{step,r};}
 #define VK(n) fn<PFN_vk##n>("vk" #n)
 #define OWN(n,x) do{auto destroy=VK(Destroy##n);cleanup.emplace_back([this,destroy,x]{destroy(device,x,nullptr);});}while(0)
- void init(){
+ void init(bool wsi=false){
   uint32_t api=0;check(VK(EnumerateInstanceVersion)(&api));
   if(api<api14)throw Failure{"instance-version",-9};
   VkApplicationInfo app{};app.pApplicationName="vkbdiag";app.apiVersion=api14;
   VkInstanceCreateInfo ic{};ic.sType=1;ic.pApplicationInfo=&app;
+  const char* extensions[]={"VK_KHR_surface","VK_KHR_win32_surface"};
+  if(wsi){ic.enabledExtensionCount=2;ic.ppEnabledExtensionNames=extensions;}
   check(VK(CreateInstance)(&ic,nullptr,&instance));
   auto end=VK(DestroyInstance);cleanup.emplace_back([this,end]{end(instance,nullptr);});
   uint32_t count=0;check(VK(EnumeratePhysicalDevices)(instance,&count,nullptr));
@@ -54,6 +56,8 @@ struct Probe {
   float priority=1;
   VkDeviceQueueCreateInfo q{};q.sType=2;q.queueCount=1;q.pQueuePriorities=&priority;
   VkDeviceCreateInfo dc{};dc.sType=3;dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&q;
+  const char* swapchain="VK_KHR_swapchain";
+  if(wsi){dc.enabledExtensionCount=1;dc.ppEnabledExtensionNames=&swapchain;}
   check(VK(CreateDevice)(gpu,&dc,nullptr,&device));
   auto close=VK(DestroyDevice);cleanup.emplace_back([this,close]{close(device,nullptr);});
   VK(GetPhysicalDeviceMemoryProperties)(gpu,&memory);
