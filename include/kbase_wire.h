@@ -1,5 +1,9 @@
 #pragma once
+#ifndef _KERNEL_MODE
 #include <stdint.h>
+#else
+using uint8_t=UCHAR; using uint16_t=USHORT; using uint32_t=unsigned int; using uint64_t=unsigned __int64; using int32_t=int;
+#endif
 #include <stddef.h>
 namespace wire {
 using u32=uint32_t;

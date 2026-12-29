@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 Set-Location "$PSScriptRoot/.."
 $root=$PWD.Path
-$vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+$vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -version '[17.0,18.0)' -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
 if(!$vs){throw 'ARM64 tools missing'}
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=arm64 -host_arch=x64 -winsdk=10.0.26100.0'
@@ -22,7 +22,7 @@ if(!(Test-Path "$km/dispmprt.h") -or !(Test-Path "$lib/displib.lib") -or !(Test-
  $wdk=(Get-ChildItem out/kits -Recurse -Filter infverif.exe|Where-Object FullName -Match 'x64[\\/]infverif'|Select-Object -First 1).DirectoryName
 }
 $inc="$kit/Include/$ver/shared"
-Get-ChildItem "$km/..","$kit/Include/$ver" -Recurse -Filter d3dkmddi.h | Select-Object -ExpandProperty FullName
+if(!(Test-Path "$km/../shared/d3dkmddi.h")){throw 'Missing d3dkmddi.h'}
 Write-Host "$lib $wdk"
 foreach($f in "$km/dispmprt.h","$lib/displib.lib","$wdk/InfVerif.exe","$bin/signtool.exe"){if(!(Test-Path $f)){throw "Missing $f"}}
 $cat=(Get-ChildItem $wdk,$bin,"$kit/bin/$ver/x86","$root/out/kits" -Filter Inf2Cat.exe -Recurse -ErrorAction SilentlyContinue|Select-Object -First 1).FullName
@@ -33,7 +33,7 @@ Push-Location $dir
 $opt=if($Config -eq 'Debug'){'/Od'}else{'/O2'}
 Remove-Item *.obj -ErrorAction SilentlyContinue
 $src=(Get-ChildItem "$root/kmd/*.cpp").FullName
-cl /nologo /c /kernel /std:c++17 /W3 $opt /GS /GR- /Zl /D_ARM64_ /DARM64 /D_WIN64 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000008 "/I$km" "/I$km/crt" "/I$inc" "/I$km/../shared" @src
+cl /nologo /c /kernel /Oi /std:c++17 /W3 $opt /GS /GR- /Zl /D_ARM64_ /DARM64 /D_WIN64 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000008 "/I$km" "/I$km/crt" "/I$inc" "/I$km/../shared" @src
 link /nologo /driver /subsystem:native /machine:arm64 /entry:GsDriverEntry /nodefaultlib /out:vkbase_kmd.sys "/libpath:$lib" *.obj ntoskrnl.lib hal.lib displib.lib BufferOverflowFastFailK.lib
 cl /nologo /std:c++17 /EHsc /MT $opt "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib
 Remove-Item *.obj

@@ -1,6 +1,10 @@
 #pragma once
 #include <ntddk.h>
+extern "C" {
 #include <dispmprt.h>
+}
+#include <intrin.h>
+#pragma intrinsic(_InterlockedExchange, _InterlockedCompareExchange)
 #include "../include/vkb_abi.h"
 using namespace wire;
 struct Region {PHYSICAL_ADDRESS pa; ULONG size; PUCHAR va;};
