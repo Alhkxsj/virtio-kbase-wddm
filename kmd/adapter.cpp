@@ -70,11 +70,12 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
   {
    auto o=(DXGK_QUERYSEGMENTOUT4*)q->pOutputData;
    if(o->pSegmentDescriptor&&o->NbSegment>=1){
-    auto& s=o->pSegmentDescriptor[0];s={};
+    auto& s=*(DXGK_SEGMENTDESCRIPTOR4*)o->pSegmentDescriptor;s={};
     s.Flags.Aperture=1;s.Flags.CpuVisible=1;
     s.Size=64u<<20;s.CommitLimit=64u<<20;
    }
    o->NbSegment=1;
+   o->SegmentDescriptorStride=sizeof(DXGK_SEGMENTDESCRIPTOR4);
    o->PagingBufferSegmentId=0;o->PagingBufferSize=10*PAGE_SIZE;o->PagingBufferPrivateDataSize=64;
    return STATUS_SUCCESS;
   }
