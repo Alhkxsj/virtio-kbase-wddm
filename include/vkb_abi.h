@@ -38,7 +38,7 @@ inline bool Golden(){
 // Phase 2. Offsets are relative to the response area after wire::Shared.
 // Request data includes one wire::Cmd. The kernel stamps seqno and rsp_off.
 enum {
- VKB_ESC_CTX_INIT=10,VKB_ESC_CCMD_SUBMIT=11,VKB_ESC_SHMEM_POLL=12,VKB_ESC_BO_QUERY=13,
+ VKB_ESC_CTX_INIT=10,VKB_ESC_CCMD_SUBMIT=11,VKB_ESC_SHMEM_POLL=12,VKB_ESC_BO_QUERY=13,VKB_ESC_SURFACE_QUERY=14,
  VKB_SUBMIT_SYNC_RSP=1,VKB_POLL_SNAPSHOT=0xffffffffu,
  VKB_ALLOC_STANDARD=0,VKB_ALLOC_ARENA_BO=1,VKB_ALLOC_SHARED_DMAHEAP=2,
  VKB_BO_CPU_VISIBLE=1,VKB_BO_CACHEABLE=2,VKB_BO_SCANOUT=4
@@ -78,6 +78,12 @@ typedef struct VkbBoQueryPkt {
  uint32_t hAllocation,resId,hostBoId,kind;
  uint64_t gpuVa,size,arenaOffset;
 } VkbBoQueryPkt;
+typedef struct VkbSurfacePkt {
+ VkbHeader h;
+ uint32_t hAllocation,resId,width,height,stride,dxgiFormat,primary,reserved;
+ uint64_t gpuVa,size;
+} VkbSurfacePkt;
+VKB_ASSERT(sizeof(VkbSurfacePkt)==80 && offsetof(VkbSurfacePkt,gpuVa)==64,"incompatible surface ABI");
 VKB_ASSERT(sizeof(VkbAllocPriv)==56 && offsetof(VkbAllocPriv,kind)==32 && offsetof(VkbAllocPriv,boSize)==40,"incompatible ABI layout");
 VKB_ASSERT(sizeof(VkbCtxInitPkt)==4200 && offsetof(VkbCtxInitPkt,arenaGpuVa)==48 && offsetof(VkbCtxInitPkt,propsBlob)==104,"incompatible ABI layout");
 VKB_ASSERT(sizeof(VkbCcmdSubmitPkt)==8504 && offsetof(VkbCcmdSubmitPkt,reqData)==48 && offsetof(VkbCcmdSubmitPkt,queueSeqno)==3896 && offsetof(VkbCcmdSubmitPkt,rspData)==4408,"incompatible ABI layout");

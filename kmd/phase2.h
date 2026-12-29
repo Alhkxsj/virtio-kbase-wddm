@@ -23,6 +23,8 @@ static NTSTATUS Phase2(Adapter*a,const DXGKARG_ESCAPE*e){
    }
    if(!d->ctxReady||(expected&&d->ctxId!=expected))return STATUS_DEVICE_NOT_READY;
    expected=d->ctxId;
+   if(h->op==VKB_ESC_SURFACE_QUERY&&h->size==sizeof(VkbSurfacePkt))
+    return QuerySurface(d,(VkbSurfacePkt*)h);
    if(h->op==VKB_ESC_BO_QUERY&&h->size==sizeof(VkbBoQueryPkt))
     return QueryBo(d,(VkbBoQueryPkt*)h);
    if(h->op==VKB_ESC_CCMD_SUBMIT&&h->size==sizeof(VkbCcmdSubmitPkt)){

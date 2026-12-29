@@ -82,8 +82,8 @@ static bool ApplyScanoutRaw(Adapter*a,u32 resId,u32 w,u32 h,u32 stride,u32 fmt,b
  ss.h.type=0x10d;
  if(!visible||!resId||!w||!h){
   ss.scanout=0;ss.res=0;
-  a->info.activePrimaryResId=0;
-  return Transfer(a,&ss,sizeof ss,0x1100);
+  if(!Transfer(a,&ss,sizeof ss,0x1100))return false;
+  a->info.activePrimaryResId=0;return true;
  }
  ss.r={0,0,w,h};
  ss.scanout=0;ss.res=resId;
@@ -164,16 +164,20 @@ static VOID WorkerMain(PVOID ctx){
  for(;;){
   KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,nullptr);
   if(InterlockedCompareExchange(&a->workerStop,0,0))break;
-  VkbFlipInfo req{};
-  if(InterlockedExchange(&a->flipSeq,0)){
-   req=a->pendingFlip;
-   KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
-   if(a->online&&!a->fault&&a->visible&&req.resId){
-    ApplyScanoutRaw(a,req.resId,req.width,req.height,req.stride,req.format,true);
+  bool shown=false;
+  {
+   DeviceLock guard(a);
+   const u32 id=u32(InterlockedExchange(&a->pendingResId,0));
+   if(!id||!a->online||a->fault)continue;
+   // Revalidate under the allocation lock. A queued flip can outlive its BO.
+   for(auto l=a->allocations.Flink;l!=&a->allocations;l=l->Flink){
+    auto al=CONTAINING_RECORD(l,VkbAlloc,link);
+    if(al->resId!=id||!al->primary)continue;
+    if(!a->visible||(shown=ApplyScanout(a,al,true)))a->activePrimary=al;
+    break;
    }
-   KeReleaseMutex(&a->lock,FALSE);
   }
-  NotifyVsync(a);
+  if(shown)NotifyVsync(a);
  }
  PsTerminateSystemThread(STATUS_SUCCESS);
 }
@@ -196,10 +200,8 @@ void StopWorker(Adapter*a){
  ObDereferenceObject(a->workerObj);
  a->workerObj=nullptr;
 }
-void SignalFlip(Adapter*a,const VkbFlipInfo& info){
- a->pendingFlip=info;
- KeMemoryBarrier();
- InterlockedExchange(&a->flipSeq,1);
+void SignalFlip(Adapter*a,u32 id){
+ InterlockedExchange(&a->pendingResId,LONG(id));
  KIRQL irql=KeGetCurrentIrql();
  if(irql<=DISPATCH_LEVEL){
   KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);

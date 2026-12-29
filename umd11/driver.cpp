@@ -5,6 +5,7 @@
 #include <type_traits>
 #include "../include/vkb_abi.h"
 #include "layout.h"
+#include "../include/surface.h"
 #include "channel.h"
 #include <algorithm>
 
@@ -31,11 +32,18 @@ struct Resource {
  UINT pitch,depth;
  bool shared,mapped;
  UINT width,height,unit;DXGI_FORMAT format;D3D10_DDI_BOX dirty;
+ UINT resId;bool primary;
 };
 Device& dev(H h){return *static_cast<Device*>(h.pDrvPrivate);}
 Resource& res(R h){return *static_cast<Resource*>(h.pDrvPrivate);}
 bool color(DXGI_FORMAT f){
  return f==DXGI_FORMAT_B8G8R8A8_UNORM||f==DXGI_FORMAT_R8G8B8A8_UNORM;
+}
+static_assert(DXGI_FORMAT_B8G8R8A8_UNORM==vkb::bgra8&&DXGI_FORMAT_R8G8B8A8_UNORM==vkb::rgba8&&
+              DXGI_FORMAT_B8G8R8X8_UNORM==vkb::bgrx8);
+bool querySurface(Device& d,D3DKMT_HANDLE id,VkbSurfacePkt& q){
+ q.hAllocation=id;
+ return id&&d.channel.call(VKB_ESC_SURFACE_QUERY,q)&&q.hAllocation==id&&vkb::valid(q);
 }
 void update(H,R,UINT,const D3D10_DDI_BOX*,const void*,UINT,UINT,UINT);
 void APIENTRY create(H h,const D3D11DDIARG_CREATERESOURCE* p,R r,D3D10DDI_HRTRESOURCE rt){
@@ -48,24 +56,34 @@ void APIENTRY create(H h,const D3D11DDIARG_CREATERESOURCE* p,R r,D3D10DDI_HRTRES
  auto m=p->pMipInfoList;
  auto l=umd::layout(m->TexelWidth,buffer?1:m->TexelHeight,buffer);
  if(!l.bytes||m->TexelWidth>INT_MAX||m->TexelHeight>INT_MAX)return d.fail(E_INVALIDARG);
- const bool shared=(p->MiscFlags&D3D10_DDI_RESOURCE_MISC_SHARED)!=0;
+ const bool present=(p->BindFlags&D3D10_DDI_BIND_PRESENT)!=0;
+ const bool shared=present||(p->MiscFlags&D3D10_DDI_RESOURCE_MISC_SHARED)!=0;
+ if(p->pPrimaryDesc&&(!present||p->pPrimaryDesc->VidPnSourceId))return d.fail(E_INVALIDARG);
+ if(shared&&(buffer||p->pInitialDataUP||p->MapFlags))return d.fail(E_NOTIMPL);
  VkbAllocPriv v{};
  v.magic=kAllocMagic;v.ctxId=d.ctx;v.boSize=l.bytes;
  v.kind=shared?VKB_ALLOC_SHARED_DMAHEAP:VKB_ALLOC_ARENA_BO;
  v.boFlags=shared?VKB_BO_SCANOUT:VKB_BO_CPU_VISIBLE;
  v.width=m->TexelWidth;v.height=buffer?1:m->TexelHeight;v.stride=l.pitch;v.format=UINT(p->Format);
+ v.primary=p->pPrimaryDesc?1u:0u;
+ if(shared&&!vkb::valid(v))return d.fail(E_INVALIDARG);
  D3DDDI_ALLOCATIONINFO2 i{};i.pPrivateDriverData=&v;i.PrivateDriverDataSize=sizeof v;
  D3DDDICB_ALLOCATE a{};a.hResource=rt.handle;a.NumAllocations=1;a.pAllocationInfo2=&i;
  HRESULT hr=d.cb->pfnAllocateCb(d.rt,&a);
  if(FAILED(hr)||!i.hAllocation)return d.fail(FAILED(hr)?hr:E_FAIL);
  out={i.hAllocation,rt.handle,l.pitch,l.pitch*v.height,shared,false,v.width,v.height,buffer?1u:4u,p->Format,{}};
+ out.primary=v.primary!=0;
  if(p->pInitialDataUP)update(h,r,0,nullptr,p->pInitialDataUP->pSysMem,p->pInitialDataUP->SysMemPitch,0,0);
 }
 void APIENTRY openResource(H h,const D3D10DDIARG_OPENRESOURCE* p,R r,D3D10DDI_HRTRESOURCE rt){
  auto& out=*new(r.pDrvPrivate) Resource{};
  if(p->NumAllocations!=1||!p->pOpenAllocationInfo2||!p->pOpenAllocationInfo2->hAllocation)
   return dev(h).fail(E_INVALIDARG);
- out={p->pOpenAllocationInfo2->hAllocation,rt.handle,0,0,true,false};
+ const auto id=p->pOpenAllocationInfo2->hAllocation;
+ VkbSurfacePkt q{};
+ if(!querySurface(dev(h),id,q))return dev(h).fail(DXGI_ERROR_INVALID_CALL);
+ out={id,rt.handle,q.stride,q.stride*q.height,true,false,q.width,q.height,4,
+      DXGI_FORMAT(q.dxgiFormat),{},q.resId,q.primary!=0};
 }
 void APIENTRY map(H h,R r,UINT sub,D3D10_DDI_MAP mode,UINT flags,D3D10DDI_MAPPED_SUBRESOURCE* out){
  auto& d=dev(h);auto& x=res(r);*out={};

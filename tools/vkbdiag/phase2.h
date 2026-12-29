@@ -59,9 +59,10 @@ struct Resource {
    D3DKMTDestroyAllocation2(&x);
   }
  }
- void Create(u32 kind){
+ void Create(u32 kind,bool image=false){
   VkbAllocPriv v{};v.magic=kAllocMagic;v.kind=kind;v.ctxId=dev.info.ctxId;
   v.boSize=65536;v.boFlags=kind==1?VKB_BO_CPU_VISIBLE|VKB_BO_CACHEABLE:VKB_BO_SCANOUT;
+  if(image){v.width=123;v.height=128;v.stride=512;v.format=87;}
   D3DDDI_ALLOCATIONINFO2 i{};i.pPrivateDriverData=&v;i.PrivateDriverDataSize=sizeof v;
   D3DKMT_CREATEALLOCATION c{};c.hDevice=dev.id;c.NumAllocations=1;c.pAllocationInfo2=&i;
   c.Flags.CreateResource=1;
@@ -70,6 +71,14 @@ struct Resource {
   }
   Check(D3DKMTCreateAllocation2(&c),kind==1?"create-arena":"create-shared");
   resource=c.hResource;alloc=i.hAllocation;
+ }
+ void CheckSurface(const VkbBoQueryPkt& bo){
+  VkbSurfacePkt q{};q.hAllocation=alloc;
+  dev.Escape(VKB_ESC_SURFACE_QUERY,q);
+  Require(q.width==123&&q.height==128&&q.stride==512&&q.dxgiFormat==87&&!q.primary&&
+          q.gpuVa==bo.gpuVa&&q.resId==bo.resId&&q.size==bo.size,"shared-surface");
+  printf("{\"surface\":%u,\"ctx\":%u,\"gpuVa\":\"0x%llx\",\"stride\":%u}\n",
+         q.resId,dev.info.ctxId,q.gpuVa,q.stride);
  }
  VkbBoQueryPkt Query(u32 kind){
   VkbBoQueryPkt q{};q.hAllocation=alloc;
@@ -111,16 +120,17 @@ static void Arena(Device& d){
  Check(D3DKMTEvict(&ev),"evict");Require(valid,"arena-readback");
 }
 struct SharedHandle {HANDLE nt=nullptr;~SharedHandle(){if(nt)CloseHandle(nt);}};
-static void Share(Device&a){
- Resource r(a);r.Create(VKB_ALLOC_SHARED_DMAHEAP);
+static void Share(Device&a,bool image=false){
+ Resource r(a);r.Create(VKB_ALLOC_SHARED_DMAHEAP,image);
  SharedHandle h;
  OBJECT_ATTRIBUTES oa{};oa.Length=sizeof oa;
  Check(D3DKMTShareObjects(1,&r.resource,&oa,GENERIC_ALL,&h.nt),"share");
  auto qa=r.Query(2);
+ if(image)r.CheckSurface(qa);
  wchar_t path[MAX_PATH]{},cmd[128]{};
  DWORD len=GetModuleFileNameW(nullptr,path,MAX_PATH);
  Require(len&&len<MAX_PATH,"child-path");
- swprintf_s(cmd,L"vkbdiag.exe --phase2-child %llu %u",(unsigned long long)h.nt,qa.resId);
+ swprintf_s(cmd,L"vkbdiag.exe --phase2-child %llu %u%ls",(unsigned long long)h.nt,qa.resId,image?L" surface":L"");
  Require(SetHandleInformation(h.nt,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)!=0,"inherit");
  STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof si;
  SIZE_T bytes=0;InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
@@ -142,9 +152,10 @@ static void Share(Device&a){
  Require((code&0xffff0000u)==0x564b0000u,"child-open");
  code&=0xffff;Require(code>=2&&code!=a.info.ctxId,"child-context");
  Require(r.Query(2).gpuVa==qa.gpuVa,"parent-after-close");
+ if(image)r.CheckSurface(qa);
  printf("{\"child_context\":%lu,\"shared_res\":%u}\n",code,qa.resId);
 }
-static int Child(Id adapter,const char* value,const char* expected){
+static int Child(Id adapter,const char* value,const char* expected,bool image){
  try{
  SharedHandle h;h.nt=(HANDLE)_strtoui64(value,nullptr,10);
  Device b(adapter);b.Init();
@@ -161,15 +172,17 @@ static int Child(Id adapter,const char* value,const char* expected){
  Check(D3DKMTOpenResourceFromNtHandle(&o),"open-nt");
  other.resource=o.hResource;other.alloc=i.hAllocation;
  auto qb=other.Query(2);
+ if(image)other.CheckSurface(qb);
  Require(qb.resId==strtoul(expected,nullptr,10),"shared-res-id");
  Require(b.info.ctxId<=0xffff,"child-id");return (int)(0x564b0000u|b.info.ctxId);
  }catch(Failure){return 0;}
 }
-static int Run(Id adapter){
+static int Run(Id adapter,bool image){
  try{
   Device a(adapter),b(adapter);a.Init();b.Init();
   Require(a.info.ctxId!=b.info.ctxId,"distinct-contexts");
   a.Test();b.Test();Arena(a);Share(a);
+  if(image)Share(a,true);
   printf("{\"phase2\":true,\"contexts\":[%u,%u]}\n",a.info.ctxId,b.info.ctxId);
   return 0;
  }catch(Failure f){printf("{\"phase2\":false,\"step\":\"%s\",\"status\":\"0x%08lx\"}\n",f.step,f.code);return 6;}

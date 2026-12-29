@@ -115,19 +115,24 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
  auto* al=Allocation(p->hAllocation);
- if(al&&al->magic==kAllocMagic&&al->resId){
-  if(KeGetCurrentIrql()==PASSIVE_LEVEL){
-   KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
-   a->activePrimary=al;
-   if(a->visible&&a->online&&!a->fault)ApplyScanout(a,al,true);
-   KeReleaseMutex(&a->lock,FALSE);
-   NotifyVsync(a);
-  }else{
-   a->activePrimary=al;
-   VkbFlipInfo fi{al->resId,al->width,al->height,al->stride,al->format};
-   SignalFlip(a,fi);
-  }
+ if(!al||al->magic!=kAllocMagic||!al->primary||!al->resId||!al->dxgiFormat)
+  return STATUS_INVALID_PARAMETER;
+ if(KeGetCurrentIrql()!=PASSIVE_LEVEL){
+  SignalFlip(a,al->resId);
+  return STATUS_SUCCESS;
  }
+ bool shown=false;
+ {
+  DeviceLock guard(a);
+  InterlockedExchange(&a->pendingResId,0);
+  if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
+  if(a->visible){
+   if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;
+   shown=true;
+  }
+  a->activePrimary=al;
+ }
+ if(shown)NotifyVsync(a);
  return STATUS_SUCCESS;
 }
 static NTSTATUS CtrlIrq(HANDLE h,DXGK_INTERRUPT_TYPE type,BOOLEAN enable){

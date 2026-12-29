@@ -34,7 +34,7 @@ struct VkbAlloc {
  u32 hostBoId,resId;
  u64 gpuVa;
  D3DDDIFORMAT d3dFmt;
- u32 kind,boFlags,ownerCtx;
+ u32 kind,boFlags,ownerCtx,dxgiFormat;
  VkbDevice* ownerDev;
  u64 arenaOff;
  LIST_ENTRY link;
@@ -42,9 +42,6 @@ struct VkbAlloc {
 struct VkbOpenAlloc {
  u32 magic; VkbAlloc* alloc; VkbDevice* dev; u64 gpuVa; bool attached;
  LIST_ENTRY link;
-};
-struct VkbFlipInfo {
- u32 resId,width,height,stride,format;
 };
 struct Adapter {
  DXGKRNL_INTERFACE dx;
@@ -66,8 +63,7 @@ struct Adapter {
  Packet info;
  SubmitBuffer submit;
  VkbAlloc* activePrimary;
- VkbFlipInfo pendingFlip;
- volatile LONG flipPending,flipSeq,workerStop,vsyncEnabled;
+ volatile LONG flipPending,pendingResId,workerStop,vsyncEnabled;
  KEVENT flipEvent;
  PVOID workerObj;
 };
@@ -94,7 +90,7 @@ bool RunScanoutTest(Adapter*,u32 count,u32* completed,u64* lastVa,u32* lastRes);
 bool RunCursorTest(Adapter*,u32 count,u32* completed);
 NTSTATUS StartWorker(Adapter*);
 void StopWorker(Adapter*);
-void SignalFlip(Adapter*,const VkbFlipInfo&);
+void SignalFlip(Adapter*,u32);
 void NotifyVsync(Adapter*);
 void InstallVidpn(DRIVER_INITIALIZATION_DATA&);
 void InstallAdapter(DRIVER_INITIALIZATION_DATA&);
@@ -126,5 +122,6 @@ bool InitHost(VkbDevice*,VkbCtxInitPkt*);
 bool Send(VkbDevice*,const void*,u32,void*,u32,u32=0);
 bool ResourceVa(VkbDevice*,u32,u64*,u64*,u64*);
 NTSTATUS Residency(Adapter*,DXGKARG_BUILDPAGINGBUFFER*);
+NTSTATUS QuerySurface(VkbDevice*,VkbSurfacePkt*);
 NTSTATUS QueryBo(VkbDevice*,VkbBoQueryPkt*);
 void CloseOpens(VkbDevice*);

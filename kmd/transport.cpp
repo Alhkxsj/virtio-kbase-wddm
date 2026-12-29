@@ -53,7 +53,7 @@ void Shutdown(Adapter*a){
  KeFlushQueuedDpcs();
  for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
  for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}
- a->common=nullptr;a->context=a->blob=false;a->activePrimary=nullptr;a->pendingFlip={};a->flipSeq=0;
+ a->common=nullptr;a->context=a->blob=false;a->activePrimary=nullptr;a->pendingResId=0;a->flipPending=0;
 }
 void Drain(Adapter*a,Queue&q){
  if(!q.data||InterlockedCompareExchange(&q.active,1,1)!=1)return;
