@@ -89,29 +89,49 @@ static bool BindSurface(VkbAlloc* al){
  ScanoutBindRsp rsp{};
  return Send(al->ownerDev,&req,sizeof req,&rsp,sizeof rsp)&&rsp.len>=sizeof rsp&&!rsp.ret;
 }
+static void LogBindFail(u32 step,u32 ctx,u64 off,u64 sz){
+ RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastBindFail",REG_DWORD,&step,sizeof(step));
+ RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastBindCtx",REG_DWORD,&ctx,sizeof(ctx));
+ ULONG offLo=(ULONG)off,szLo=(ULONG)sz;
+ RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastBindOff",REG_DWORD,&offLo,sizeof(offLo));
+ RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastBindSize",REG_DWORD,&szLo,sizeof(szLo));
+}
 static bool Bind(VkbAlloc*al,u64 offset){
  auto d=al->ownerDev;
  auto a=d->a;
  bool shared=al->kind==VKB_ALLOC_SHARED_DMAHEAP;
- if(!d->ctxReady||d->ctxId!=al->ownerCtx||!a->online||a->fault)return false;
+ if(!d->ctxReady||d->ctxId!=al->ownerCtx||!a->online||a->fault){
+  LogBindFail(1,al->ownerCtx,offset,al->size);return false;
+ }
  if(shared){
   BoAllocReq req{{5,sizeof(BoAllocReq),0,0},al->size,kBoFlagScanoutDmaHeap,0};
   BoAllocRsp rsp{};
-  if(!Send(d,&req,sizeof req,&rsp,sizeof rsp)||rsp.ret||!rsp.bo_id)return false;
+  if(!Send(d,&req,sizeof req,&rsp,sizeof rsp)||rsp.ret||!rsp.bo_id){
+   LogBindFail(2,d->ctxId,offset,al->size);return false;
+  }
   al->hostBoId=rsp.bo_id;
  }
  u32 res=InterlockedIncrement(&a->nextResId);
  Blob b{{0x10c,0,0,d->ctxId},res,2,shared?4u:1u,0,shared?kBlobIdDmaHeap|al->hostBoId:res,al->size};
- if(Transfer(a,&b,sizeof b,0x1100)){
-  al->resId=res;
-  Map m{{0x208,0,0,d->ctxId},res,0,offset};
-  u64 bytes=0;
-  if((shared||Transfer(a,&m,sizeof m,0x1106))&&
-     ResourceVa(d,res,&al->arenaOff,&al->gpuVa,&bytes)&&bytes>=al->size&&
-     al->gpuVa&&(shared||(al->arenaOff==offset&&al->gpuVa==d->arenaGpuVa+offset))&&
-     (!shared||!al->dxgiFormat||BindSurface(al)))return true;
+ if(!Transfer(a,&b,sizeof b,0x1100)){
+  LogBindFail(3,d->ctxId,offset,al->size);Unbind(al);return false;
  }
- Unbind(al);return false;
+ al->resId=res;
+ Map m{{0x208,0,0,d->ctxId},res,0,offset};
+ if(!shared&&!Transfer(a,&m,sizeof m,0x1106)){
+  LogBindFail(4,d->ctxId,offset,al->size);Unbind(al);return false;
+ }
+ u64 bytes=0;
+ if(!ResourceVa(d,res,&al->arenaOff,&al->gpuVa,&bytes)){
+  LogBindFail(5,d->ctxId,offset,al->size);Unbind(al);return false;
+ }
+ if(bytes<al->size||!al->gpuVa||(!shared&&(al->arenaOff!=offset||al->gpuVa!=d->arenaGpuVa+offset))){
+  LogBindFail(6,d->ctxId,offset,al->size);Unbind(al);return false;
+ }
+ if(shared&&al->dxgiFormat&&!BindSurface(al)){
+  LogBindFail(7,d->ctxId,offset,al->size);Unbind(al);return false;
+ }
+ return true;
 }
 // Tokens survive deferred flips without retaining a pool pointer (ABA).
 static volatile LONG64 serial;
@@ -152,7 +172,10 @@ NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
  if(n.PhysicalAddress.SegmentId!=2||off%PAGE_SIZE||off>ArenaBytes(a)||al->size>ArenaBytes(a)-off)return STATUS_INVALID_PARAMETER;
  if(al->resId&&al->arenaOff==off+kArenaBase)return STATUS_SUCCESS;
  if(al->resId)Unbind(al);
- return Bind(al,kArenaBase+off)?STATUS_SUCCESS:STATUS_INSUFFICIENT_RESOURCES;
+ // NotifyResidency failure triggers fatal 0x10E(0xB) in dxgmms2; leave resId=0
+ // so QueryBo fails cleanly in userspace instead of crashing the OS.
+ Bind(al,kArenaBase+off);
+ return STATUS_SUCCESS;
 }
 static void FreeAlloc(Adapter*a,VkbAlloc*al){
  if(a->activePrimary==al){
@@ -378,7 +401,10 @@ NTSTATUS QueryBo(VkbDevice*d,VkbBoQueryPkt*p){
  }
  for(auto l=d->a->allocations.Flink;l!=&d->a->allocations;l=l->Flink){
   auto al=CONTAINING_RECORD(l,VkbAlloc,link);
-  if(al->ownerDev==d&&al->ownerCtx==d->ctxId&&matches(al)){report(al,al->gpuVa);return STATUS_SUCCESS;}
+  if(al->ownerDev==d&&al->ownerCtx==d->ctxId&&matches(al)){
+   if(!al->resId||!al->gpuVa)return STATUS_DEVICE_NOT_READY;
+   report(al,al->gpuVa);return STATUS_SUCCESS;
+  }
  }
  return STATUS_INVALID_HANDLE;
 }
