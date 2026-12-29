@@ -18,16 +18,49 @@ void TraceReg(PCWSTR name, ULONG value){
   RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",name,REG_DWORD,&value,sizeof(value));
  }
 }
+// Never wait on the adapter mutex under this lock. Pin the adapter first,
+// then revalidate the device in its live list after acquiring DeviceLock.
+static KSPIN_LOCK registryLock;
+static LIST_ENTRY registry={&registry,&registry};
+DevicePin::DevicePin(HANDLE h):a(nullptr){
+ KIRQL old;
+ KeAcquireSpinLock(&registryLock,&old);
+ for(auto l=registry.Flink;l!=&registry;l=l->Flink){
+  auto d=CONTAINING_RECORD(l,VkbDevice,registry);
+  if(d==h){
+   if(ExAcquireRundownProtection(&d->a->users))a=d->a;
+   break;
+  }
+ }
+ KeReleaseSpinLock(&registryLock,old);
+}
+VkbDevice* DevicePin::resolve(HANDLE h){
+ for(auto l=a->devices.Flink;l!=&a->devices;l=l->Flink){
+  auto d=CONTAINING_RECORD(l,VkbDevice,link);
+  if(d==h&&!d->closing)return d;
+ }
+ return nullptr;
+}
 static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  TraceReg(L"TraceStage",1);
  auto a=(Adapter*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Adapter),'abkV');
  if(!a)return STATUS_INSUFFICIENT_RESOURCES;
  InitializeListHead(&a->devices);InitializeListHead(&a->allocations);
  a->nextCtxId=1;a->shmemSlotMask[0]=1;
+ ExInitializeRundownProtection(&a->users);
+ KeInitializeEvent(&a->flipEvent,SynchronizationEvent,FALSE);
+ KeInitializeMutex(&a->powerLock,0);
  KeInitializeMutex(&a->lock,0);a->pdo=p;a->nextResId=16;*out=a;return STATUS_SUCCESS;
 }
+struct PowerLock {
+ Adapter* a;
+ explicit PowerLock(Adapter* p):a(p){KeWaitForSingleObject(&a->powerLock,Executive,KernelMode,FALSE,nullptr);}
+ ~PowerLock(){KeReleaseMutex(&a->powerLock,FALSE);}
+};
 static NTSTATUS Restart(PVOID ctx){
  auto a=(Adapter*)ctx;
+ PowerLock power(a);DeviceLock guard(a);
+ if(a->online)return STATUS_SUCCESS;
  a->fault=0;a->prefix=a->issued=a->seq=0;
  TraceReg(L"TraceStage",2);
  auto s=Pci(a);
@@ -52,6 +85,7 @@ static NTSTATUS Start(PVOID ctx,DXGK_START_INFO*,DXGKRNL_INTERFACE* dx,ULONG* v,
 }
 static NTSTATUS Stop(PVOID ctx){
  auto a=(Adapter*)ctx;
+ PowerLock power(a);
  TraceReg(L"TraceStop",1);
  StopWorker(a);
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
@@ -59,11 +93,24 @@ static NTSTATUS Stop(PVOID ctx){
   ReleaseHost(CONTAINING_RECORD(l,VkbDevice,link));
  Shutdown(a);KeReleaseMutex(&a->lock,FALSE);return STATUS_SUCCESS;
 }
-static NTSTATUS Remove(PVOID ctx){ExFreePool(ctx);return STATUS_SUCCESS;}
+static NTSTATUS Remove(PVOID ctx){
+ auto a=(Adapter*)ctx;
+ Stop(ctx);
+ ExWaitForRundownProtectionRelease(&a->users);
+ {
+  DeviceLock guard(a);
+  FreeAll(a);
+  while(!IsListEmpty(&a->devices)){
+   auto d=CONTAINING_RECORD(a->devices.Flink,VkbDevice,link);
+   CloseOpens(d);DropDevice(d);
+  }
+ }
+ ExFreePool(a);return STATUS_SUCCESS;
+}
 static NTSTATUS Power(PVOID ctx,ULONG uid,DEVICE_POWER_STATE state,POWER_ACTION){
  if(uid!=DISPLAY_ADAPTER_HW_ID)return STATUS_SUCCESS;
  auto a=(Adapter*)ctx;
- if(state==PowerDeviceD0)return a->online?STATUS_SUCCESS:Restart(ctx);
+ if(state==PowerDeviceD0)return Restart(ctx);
  return Stop(ctx);
 }
 static NTSTATUS StopAndRelease(PVOID ctx,D3DDDI_VIDEO_PRESENT_TARGET_ID,DXGK_DISPLAY_INFORMATION* info){
@@ -76,6 +123,7 @@ static NTSTATUS SysDisplayEnable(PVOID,D3DDDI_VIDEO_PRESENT_TARGET_ID,PDXGKARG_S
 static VOID SysDisplayWrite(PVOID,PVOID,UINT,UINT,UINT,UINT,UINT){}
 static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
  auto a=(Adapter*)ctx;
+ if(!q||(!q->pOutputData&&q->OutputDataSize))return STATUS_INVALID_PARAMETER;
  TraceReg(L"TraceQaiLast",(ULONG)q->Type);
  switch(q->Type){
  case DXGKQAITYPE_UMDRIVERPRIVATE:
@@ -92,11 +140,7 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    c->PreemptionCaps.ComputePreemptionGranularity=D3DKMDT_COMPUTE_PREEMPTION_NONE;
    c->FlipCaps.FlipOnVSyncMmIo=TRUE;
    c->MaxQueuedFlipOnVSync=1;
-   c->MemoryManagementCaps.VirtualAddressingSupported=1;
-   c->MemoryManagementCaps.GpuMmuSupported=1;
-   c->MemoryManagementCaps.SectionBackedPrimary=TRUE;
-   c->SchedulingCaps.MultiEngineAware=1;
-   c->SchedulingCaps.PreemptionAware=1;
+   // GPU addresses are host imports, not WDDM page tables.
    c->GpuEngineTopology.NbAsymetricProcessingNodes=1;
    c->SupportNonVGA=TRUE;
    TraceReg(L"TraceStage",41);
@@ -169,30 +213,8 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
   if(q->pOutputData&&q->OutputDataSize)RtlZeroMemory(q->pOutputData,q->OutputDataSize);
   return STATUS_SUCCESS;
  case DXGKQAITYPE_GPUMMUCAPS:
-  if(q->OutputDataSize<sizeof(DXGK_GPUMMUCAPS))return STATUS_BUFFER_TOO_SMALL;
-  {
-   auto c=(DXGK_GPUMMUCAPS*)q->pOutputData;*c={};
-   c->ExplicitPageTableInvalidation=1;
-   c->CacheCoherentMemorySupported=1;
-   c->ZeroInPteSupported=1;
-   c->PageTableUpdateMode=DXGK_PAGETABLEUPDATE_CPU_VIRTUAL;
-   c->VirtualAddressBitCount=48;
-   c->PageTableLevelCount=4;
-   return STATUS_SUCCESS;
-  }
  case DXGKQAITYPE_PAGETABLELEVELDESC:
-  if(q->InputDataSize<sizeof(DXGK_QUERYPAGETABLELEVELDESCIN)||q->OutputDataSize<sizeof(DXGK_PAGE_TABLE_LEVEL_DESC))return STATUS_BUFFER_TOO_SMALL;
-  {
-   auto in=(const DXGK_QUERYPAGETABLELEVELDESCIN*)q->pInputData;
-   if(in->LevelIndex>=4)return STATUS_INVALID_PARAMETER;
-   auto d=(DXGK_PAGE_TABLE_LEVEL_DESC*)q->pOutputData;*d={};
-   d->PageTableIndexBitCount=9;
-   d->PageTableSegmentId=0;
-   d->PagingProcessPageTableSegmentId=0;
-   d->PageTableSizeInBytes=PAGE_SIZE;
-   d->PageTableAlignmentInBytes=PAGE_SIZE;
-   return STATUS_SUCCESS;
-  }
+  return STATUS_NOT_SUPPORTED;
  default:
   TraceReg(L"TraceQaiUnsup",(ULONG)q->Type);
   return STATUS_NOT_SUPPORTED;
@@ -225,6 +247,10 @@ VkbDevice* FindDevice(Adapter*a,HANDLE handle,u32 id){
 }
 void DropDevice(VkbDevice*d){
  if(--d->refCount)return;
+ KIRQL old;
+ KeAcquireSpinLock(&registryLock,&old);
+ RemoveEntryList(&d->registry);
+ KeReleaseSpinLock(&registryLock,old);
  ReleaseHost(d);RemoveEntryList(&d->link);d->magic=0;ExFreePool(d);
 }
 static NTSTATUS CreateDev(HANDLE ctx,DXGKARG_CREATEDEVICE*p){
@@ -236,17 +262,31 @@ static NTSTATUS CreateDev(HANDLE ctx,DXGKARG_CREATEDEVICE*p){
  InitializeListHead(&d->opens);
  DeviceLock guard(d->a);
  InsertTailList(&d->a->devices,&d->link);
+ KIRQL old;
+ KeAcquireSpinLock(&registryLock,&old);
+ InsertTailList(&registry,&d->registry);
+ KeReleaseSpinLock(&registryLock,old);
  p->hDevice=d;return STATUS_SUCCESS;
 }
 static NTSTATUS DestroyDev(HANDLE h){
- auto d=(VkbDevice*)h;
- if(!d||d->magic!=kDeviceMagic)return STATUS_INVALID_HANDLE;
- DeviceLock guard(d->a);
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+ DevicePin pin(h);
+ if(!pin.a)return STATUS_INVALID_HANDLE;
+ DeviceLock guard(pin.a);
+ auto d=pin.resolve(h);
+ if(!d)return STATUS_INVALID_HANDLE;
  d->closing=true;CloseOpens(d);DropDevice(d);return STATUS_SUCCESS;
 }
 static NTSTATUS CreateCtx(HANDLE ctx,DXGKARG_CREATECONTEXT* p){
  if(!p)return STATUS_INVALID_PARAMETER;
- p->hContext=((VkbDevice*)ctx)->a;
+ HANDLE h=ctx;
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+ DevicePin pin(h);
+ if(!pin.a)return STATUS_INVALID_HANDLE;
+ DeviceLock guard(pin.a);
+ auto d=pin.resolve(h);
+ if(!d)return STATUS_INVALID_HANDLE;
+ p->hContext=d->a;
  p->ContextInfo={};
  p->ContextInfo.DmaBufferSize=4096;
  p->ContextInfo.DmaBufferSegmentSet=0;

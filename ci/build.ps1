@@ -1,6 +1,10 @@
-param([ValidateSet('ARM64')]$Arch='ARM64',[ValidateSet('Release','Debug')]$Config='Release',[switch]$TestSign)
+param([ValidateSet('ARM64')]$Arch='ARM64',[ValidateSet('Release','Debug')]$Config='Release',[switch]$TestSign,[string]$D3dUmdPath,[string]$PanvkDir,[string]$WglDir)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
+foreach($argName in "D3dUmdPath","PanvkDir","WglDir"){
+ $path=Get-Variable $argName -ValueOnly
+ if($path){Set-Variable $argName (Resolve-Path -LiteralPath $path).Path}
+}
 Set-Location "$PSScriptRoot/.."
 $root=$PWD.Path
 $vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
@@ -46,6 +50,7 @@ if(($names -join ',') -cne 'OpenAdapter10,OpenAdapter10_2'){throw 'UMD exports'}
 cl /nologo /std:c++17 /EHsc /W4 /WX /external:anglebrackets /external:W0 /MT $opt @ddi "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib advapi32.lib
 Remove-Item *.obj
 Copy-Item "$root/package/*" .
+. "$root/ci/graphics.ps1"
 & "$wdk/InfVerif.exe" /w vkbase.inf
 if(!$TestSign){Pop-Location;return}
 $c=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Vkbase ephemeral test' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable
@@ -69,6 +74,7 @@ try {
  SignFile vkbase_kmd.sys
  SignFile vkbdiag.exe
  SignFile vkbase_umd11.dll
+ foreach($file in $extra){if($file -like "*.dll"){SignFile $file}}
  & $cat "/driver:$dir" /os:10_CO_ARM64
  SignFile vkbase.cat
 }finally{
@@ -76,6 +82,7 @@ try {
  Remove-Item "Cert:\CurrentUser\My\$($c.Thumbprint)" -DeleteKey
 }
 $files='vkbase_umd11.dll','vkbase_kmd.sys','vkbase.inf','vkbase.cat','vkbase.cer','vkbdiag.exe','install-test.ps1'
+$files+=$extra
 $files | ForEach-Object {"$((Get-FileHash $_).Hash)  $_"}|Set-Content SHA256SUMS.txt -Encoding ascii
 Compress-Archive -Path ($files+'SHA256SUMS.txt') -DestinationPath "$root/dist/vkbase-wddm-arm64-$($Config.ToLower()).zip" -Force
 Pop-Location

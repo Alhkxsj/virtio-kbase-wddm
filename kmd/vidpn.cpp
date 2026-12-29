@@ -101,30 +101,27 @@ static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
 static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p){
  if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
+ if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
+ DeviceLock guard(a);
  a->visible=p->Visible!=FALSE;
- if(KeGetCurrentIrql()==PASSIVE_LEVEL){
-  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
-  if(a->online&&!a->fault){
-   ApplyScanout(a,a->visible?a->activePrimary:nullptr,a->visible);
-  }
-  KeReleaseMutex(&a->lock,FALSE);
- }
+ if(a->online&&!a->fault&&!ApplyScanout(a,a->visible?a->activePrimary:nullptr,a->visible))
+  return STATUS_IO_DEVICE_ERROR;
  return STATUS_SUCCESS;
 }
 static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
- auto* al=Allocation(p->hAllocation);
- if(!al||al->magic!=kAllocMagic||!al->primary||!al->resId||!al->dxgiFormat)
-  return STATUS_INVALID_PARAMETER;
+ if(!p->hAllocation||!a->online)return STATUS_INVALID_PARAMETER;
  if(KeGetCurrentIrql()!=PASSIVE_LEVEL){
-  SignalFlip(a,al->resId);
+  SignalFlip(a,p->hAllocation);
   return STATUS_SUCCESS;
  }
  bool shown=false;
  {
   DeviceLock guard(a);
-  InterlockedExchange(&a->pendingResId,0);
+  auto al=Allocation(a,p->hAllocation);
+  if(!al||!al->primary||!al->resId||!al->dxgiFormat)return STATUS_INVALID_PARAMETER;
+  InterlockedExchangePointer(&a->pendingFlip,nullptr);
   if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
   if(a->visible){
    if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;

@@ -167,15 +167,11 @@ static VOID WorkerMain(PVOID ctx){
   bool shown=false;
   {
    DeviceLock guard(a);
-   const u32 id=u32(InterlockedExchange(&a->pendingResId,0));
-   if(!id||!a->online||a->fault)continue;
-   // Revalidate under the allocation lock. A queued flip can outlive its BO.
-   for(auto l=a->allocations.Flink;l!=&a->allocations;l=l->Flink){
-    auto al=CONTAINING_RECORD(l,VkbAlloc,link);
-    if(al->resId!=id||!al->primary)continue;
-    if(!a->visible||(shown=ApplyScanout(a,al,true)))a->activePrimary=al;
-    break;
-   }
+   auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
+   if(!token||!a->online||a->fault)continue;
+   auto al=Allocation(a,token);
+   if(!al||!al->primary||!al->resId||!al->dxgiFormat)continue;
+   if(!a->visible||(shown=ApplyScanout(a,al,true)))a->activePrimary=al;
   }
   if(shown)NotifyVsync(a);
  }
@@ -184,11 +180,16 @@ static VOID WorkerMain(PVOID ctx){
 NTSTATUS StartWorker(Adapter*a){
  if(a->workerObj)return STATUS_SUCCESS;
  InterlockedExchange(&a->workerStop,0);
- KeInitializeEvent(&a->flipEvent,SynchronizationEvent,FALSE);
+ KeClearEvent(&a->flipEvent);
  HANDLE hThread=nullptr;
  auto s=PsCreateSystemThread(&hThread,THREAD_ALL_ACCESS,nullptr,nullptr,nullptr,WorkerMain,a);
  if(!NT_SUCCESS(s))return s;
  s=ObReferenceObjectByHandle(hThread,THREAD_ALL_ACCESS,*PsThreadType,KernelMode,&a->workerObj,nullptr);
+ if(!NT_SUCCESS(s)){
+  InterlockedExchange(&a->workerStop,1);
+  KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);
+  ZwWaitForSingleObject(hThread,FALSE,nullptr);
+ }
  ZwClose(hThread);
  return s;
 }
@@ -200,8 +201,8 @@ void StopWorker(Adapter*a){
  ObDereferenceObject(a->workerObj);
  a->workerObj=nullptr;
 }
-void SignalFlip(Adapter*a,u32 id){
- InterlockedExchange(&a->pendingResId,LONG(id));
+void SignalFlip(Adapter*a,HANDLE id){
+ InterlockedExchangePointer(&a->pendingFlip,id);
  KIRQL irql=KeGetCurrentIrql();
  if(irql<=DISPATCH_LEVEL){
   KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);

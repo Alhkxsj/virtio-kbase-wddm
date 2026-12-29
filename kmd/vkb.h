@@ -23,10 +23,11 @@ struct VkbDevice {
  PUCHAR shmemVa;
  u32 seq;
  bool ctxReady,closing;
- LIST_ENTRY link,opens;
+ LIST_ENTRY link,opens,registry;
  volatile LONG refCount;
 };
 struct VkbAlloc {
+ HANDLE token;
  u32 magic;
  bool primary;
  u32 width,height,stride,format,fourcc,vidPnSourceId;
@@ -40,6 +41,7 @@ struct VkbAlloc {
  LIST_ENTRY link;
 };
 struct VkbOpenAlloc {
+ HANDLE token;
  u32 magic; VkbAlloc* alloc; VkbDevice* dev; u64 gpuVa; bool attached;
  LIST_ENTRY link;
 };
@@ -50,7 +52,8 @@ struct Adapter {
  PUCHAR common,notify,config;
  ULONG stride,notifySize;
  Queue q[2];
- KMUTEX lock;
+ KMUTEX lock,powerLock;
+ EX_RUNDOWN_REF users;
  LIST_ENTRY devices,allocations;
  u32 shmemSlotMask[2];
  volatile LONG nextCtxId;
@@ -63,7 +66,8 @@ struct Adapter {
  Packet info;
  SubmitBuffer submit;
  VkbAlloc* activePrimary;
- volatile LONG flipPending,pendingResId,workerStop,vsyncEnabled;
+ PVOID volatile pendingFlip;
+ volatile LONG flipPending,workerStop,vsyncEnabled;
  KEVENT flipEvent;
  PVOID workerObj;
 };
@@ -90,7 +94,7 @@ bool RunScanoutTest(Adapter*,u32 count,u32* completed,u64* lastVa,u32* lastRes);
 bool RunCursorTest(Adapter*,u32 count,u32* completed);
 NTSTATUS StartWorker(Adapter*);
 void StopWorker(Adapter*);
-void SignalFlip(Adapter*,u32);
+void SignalFlip(Adapter*,HANDLE);
 void NotifyVsync(Adapter*);
 void InstallVidpn(DRIVER_INITIALIZATION_DATA&);
 void InstallAdapter(DRIVER_INITIALIZATION_DATA&);
@@ -108,13 +112,15 @@ struct DeviceLock {
 inline u64 ArenaBytes(Adapter*a){
  return a->bars[2].size>kArenaBase+kShmemBytes?a->bars[2].size-kArenaBase-kShmemBytes:0;
 }
-inline VkbAlloc* Allocation(HANDLE h){
- if(!h)return nullptr;
- auto magic=*(u32*)h;
- if(magic==kAllocMagic)return (VkbAlloc*)h;
- if(magic==kOpenAllocMagic)return ((VkbOpenAlloc*)h)->alloc;
- return nullptr;
-}
+// Resolve opaque allocation tokens only under DeviceLock.
+VkbAlloc* Allocation(Adapter*,HANDLE);
+struct DevicePin {
+ Adapter* a;
+ explicit DevicePin(HANDLE);
+ ~DevicePin(){if(a)ExReleaseRundownProtection(&a->users);}
+ VkbDevice* resolve(HANDLE);
+};
+void FreeAll(Adapter*);
 VkbDevice* FindDevice(Adapter*,HANDLE,u32);
 void DropDevice(VkbDevice*);
 void ReleaseHost(VkbDevice*);
