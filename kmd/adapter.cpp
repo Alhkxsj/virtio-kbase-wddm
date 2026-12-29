@@ -1,6 +1,20 @@
 #include "vkb.h"
+static volatile LONG gDebugTrace=0;
+void InitDebugTrace(){
+ ULONG val=0,def=0;
+ RTL_QUERY_REGISTRY_TABLE tbl[2]={};
+ tbl[0].Flags=RTL_QUERY_REGISTRY_DIRECT|RTL_QUERY_REGISTRY_TYPECHECK;
+ tbl[0].Name=L"DebugTrace";
+ tbl[0].EntryContext=&val;
+ tbl[0].DefaultType=(REG_DWORD<<RTL_QUERY_REGISTRY_TYPECHECK_SHIFT)|REG_DWORD;
+ tbl[0].DefaultData=&def;
+ tbl[0].DefaultLength=sizeof(def);
+ if(NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,L"vkbase",tbl,nullptr,nullptr))&&val){
+  InterlockedExchange(&gDebugTrace,1);
+ }
+}
 void TraceReg(PCWSTR name, ULONG value){
- if(KeGetCurrentIrql()==PASSIVE_LEVEL){
+ if(InterlockedCompareExchange(&gDebugTrace,0,0)&&KeGetCurrentIrql()==PASSIVE_LEVEL){
   RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase",name,REG_DWORD,&value,sizeof(value));
  }
 }
@@ -8,11 +22,11 @@ static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  TraceReg(L"TraceStage",1);
  auto a=(Adapter*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Adapter),'abkV');
  if(!a)return STATUS_INSUFFICIENT_RESOURCES;
- KeInitializeMutex(&a->lock,0);a->pdo=p;*out=a;return STATUS_SUCCESS;
+ KeInitializeMutex(&a->lock,0);a->pdo=p;a->nextResId=16;*out=a;return STATUS_SUCCESS;
 }
 static NTSTATUS Restart(PVOID ctx){
  auto a=(Adapter*)ctx;
- a->fault=0;a->prefix=a->issued=a->seq=0;
+ a->fault=0;a->prefix=a->issued=a->seq=0;a->nextResId=16;
  TraceReg(L"TraceStage",2);
  auto s=Pci(a);
  TraceReg(L"TracePci",(ULONG)s);
@@ -21,7 +35,8 @@ static NTSTATUS Restart(PVOID ctx){
   s=Init(a);
   TraceReg(L"TraceInit",(ULONG)s);
  }
- if(!NT_SUCCESS(s))Shutdown(a);
+ if(NT_SUCCESS(s))s=StartWorker(a);
+ if(!NT_SUCCESS(s)){StopWorker(a);Shutdown(a);}
  else{
   InterlockedExchange(&a->online,1);
   TraceReg(L"TraceStage",4);
@@ -36,6 +51,7 @@ static NTSTATUS Start(PVOID ctx,DXGK_START_INFO*,DXGKRNL_INTERFACE* dx,ULONG* v,
 static NTSTATUS Stop(PVOID ctx){
  auto a=(Adapter*)ctx;
  TraceReg(L"TraceStop",1);
+ StopWorker(a);
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
  Shutdown(a);KeReleaseMutex(&a->lock,FALSE);return STATUS_SUCCESS;
 }
@@ -135,7 +151,6 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
  case DXGKQAITYPE_GPUMMUCAPS:
   if(q->OutputDataSize<sizeof(DXGK_GPUMMUCAPS))return STATUS_BUFFER_TOO_SMALL;
   {
-   // Phase 1a VidMm paging-process bookkeeping only; Phase 2 wires real Mali VA bind/unbind.
    auto c=(DXGK_GPUMMUCAPS*)q->pOutputData;*c={};
    c->ExplicitPageTableInvalidation=1;
    c->CacheCoherentMemorySupported=1;
@@ -227,7 +242,6 @@ static NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine)
 }
 static NTSTATUS BuildPaging(HANDLE,DXGKARG_BUILDPAGINGBUFFER* p){
  if(!p)return STATUS_INVALID_PARAMETER;
- // Phase 1a handles system paging-process bookkeeping; real GPUVA/residency moves to Phase 2.
  return STATUS_SUCCESS;
 }
 static NTSTATUS SubmitCmd(HANDLE ctx,const DXGKARG_SUBMITCOMMAND* p){

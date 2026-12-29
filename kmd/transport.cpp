@@ -1,5 +1,5 @@
 #include "vkb.h"
-struct Desc {u64 pa;u32 bytes;USHORT flags,next;};
+struct Desc { u64 pa; u32 bytes; USHORT flags,next; };
 static u64 Phys(PUCHAR p){return MmGetPhysicalAddress(p).QuadPart;}
 bool Reset(Adapter*a){
  if(!a->common)return true;
@@ -53,7 +53,7 @@ void Shutdown(Adapter*a){
  KeFlushQueuedDpcs();
  for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
  for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}
- a->common=nullptr;a->context=a->blob=false;
+ a->common=nullptr;a->context=a->blob=false;a->activePrimary=a->pendingPrimary=nullptr;
 }
 void Drain(Adapter*a,Queue&q){
  if(!q.data||InterlockedCompareExchange(&q.active,1,1)!=1)return;
@@ -84,6 +84,25 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
   if(KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay)==STATUS_SUCCESS){
    auto rsp=(Header*)(p+16384);
    return !a->fault&&q.length>=24&&rsp->type==expect&&rsp->fence==h->fence&&VkbRetirePrefix(a,h->fence);
+  }
+ }
+ InterlockedExchange(&a->fault,1);return false;
+}
+bool TransferCursor(Adapter*a,void* req,ULONG bytes){
+ auto& q=a->q[1];if(a->fault||!q.data||bytes>4096)return false;
+ auto p=q.data;
+ RtlCopyMemory(p+12288,req,bytes);
+ auto d=(Desc*)p;
+ d[0]={Phys(p+12288),bytes,0,0};
+ KeClearEvent(&q.done);InterlockedExchange(&q.active,1);
+ *(USHORT*)(p+4100+2*(q.avail%q.n))=0;
+ KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
+ Write16(a->notify+q.notify,1);
+ LARGE_INTEGER delay;delay.QuadPart=-10000;
+ for(int i=0;i<2000;i++){
+  if(!a->online)Drain(a,q);
+  if(KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay)==STATUS_SUCCESS){
+   return !a->fault;
   }
  }
  InterlockedExchange(&a->fault,1);return false;

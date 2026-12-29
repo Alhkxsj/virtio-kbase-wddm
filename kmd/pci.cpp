@@ -32,6 +32,8 @@ NTSTATUS Pci(Adapter* a){
  ULONG got=0;
  if(!NT_SUCCESS(x.DxgkCbReadDeviceSpace(x.DeviceHandle,DXGK_WHICHSPACE_CONFIG,&cfg,0,256,&got))||got!=256||
  cfg.VendorID!=0x1af4||cfg.DeviceID!=0x1050)return fail;
+ a->info.subVendor=cfg.u.type0.SubVendorID;
+ a->info.subSystem=cfg.u.type0.SubSystemID;
  auto b=cfg.u.type0.BaseAddresses;
  if((b[1]&7)||(b[2]&7)||(b[4]&15)!=12)return fail;
  u64 pa[]={b[1]&~15u,b[2]&~15u,(u64(b[5])<<32)|(b[4]&~15u)};

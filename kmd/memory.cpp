@@ -5,20 +5,28 @@ static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
  auto p=(Packet*)e->pPrivateDriverData;
  Packet request=*p;
  auto h=request.h;
- if(h.size!=sizeof request||h.major!=1||h.minor||h.flags||h.op<1||h.op>3)return STATUS_INVALID_PARAMETER;
- if(h.op!=1&&!SeSinglePrivilegeCheck(RtlConvertLongToLuid(SE_DEBUG_PRIVILEGE),UserMode))return STATUS_PRIVILEGE_NOT_HELD;
+ if(h.size!=sizeof request||h.major!=1||h.minor||h.flags||h.op<VKB_ESC_QUERY_INFO||h.op>VKB_ESC_CURSOR_TEST)return STATUS_INVALID_PARAMETER;
+ if(h.op!=VKB_ESC_QUERY_INFO&&!SeSinglePrivilegeCheck(RtlConvertLongToLuid(SE_DEBUG_PRIVILEGE),UserMode))return STATUS_PRIVILEGE_NOT_HELD;
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
  NTSTATUS s=STATUS_SUCCESS;
  if(!a->online||a->fault)s=STATUS_DEVICE_NOT_READY;
  else{
-  *p=a->info;p->h=h;p->count=request.count;
-  if(h.op==2){
+  *p=a->info;p->h=h;p->count=request.count;p->completed=0;
+  if(h.op==VKB_ESC_RUN_NOP_BENCH){
    if(!p->count||p->count>100000)s=STATUS_INVALID_PARAMETER;
    else while(p->completed<p->count){
     if(!Nop(a)){s=STATUS_IO_DEVICE_ERROR;break;}
     p->completed++;
    }
-  }else if(h.op==3&&!Probe(a))s=STATUS_DEVICE_DATA_ERROR;
+  }else if(h.op==VKB_ESC_PROBE_ARENA){
+   if(!Probe(a))s=STATUS_DEVICE_DATA_ERROR;
+  }else if(h.op==VKB_ESC_SCANOUT_TEST){
+   if(!p->count||p->count>500)s=STATUS_INVALID_PARAMETER;
+   else if(!RunScanoutTest(a,p->count,&p->completed,&p->scanoutVa,&p->scanoutResId))s=STATUS_IO_DEVICE_ERROR;
+  }else if(h.op==VKB_ESC_CURSOR_TEST){
+   if(!p->count||p->count>50000)s=STATUS_INVALID_PARAMETER;
+   else if(!RunCursorTest(a,p->count,&p->completed))s=STATUS_IO_DEVICE_ERROR;
+  }
  }
  KeReleaseMutex(&a->lock,FALSE);return s;
 }

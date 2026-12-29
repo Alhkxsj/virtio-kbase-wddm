@@ -18,18 +18,21 @@ static NTSTATUS Child(PVOID,DXGK_CHILD_STATUS* c,BOOLEAN){
  if(c->Type==StatusRotation){c->Rotation.Angle=0;return STATUS_SUCCESS;}
  return STATUS_NOT_SUPPORTED;
 }
-static D3DKMDT_VIDEO_SIGNAL_INFO Signal(){
+static D3DKMDT_VIDEO_SIGNAL_INFO Signal(u32 w,u32 h){
  D3DKMDT_VIDEO_SIGNAL_INFO s{};
- s.VideoStandard=D3DKMDT_VSS_OTHER;s.TotalSize={1650,750};s.ActiveSize={1280,720};
- s.VSyncFreq={60,1};s.HSyncFreq={45000,1};s.PixelRate=74250000;
+ u32 tw=w+160,th=h+30;
+ s.VideoStandard=D3DKMDT_VSS_OTHER;s.TotalSize={tw,th};s.ActiveSize={w,h};
+ s.VSyncFreq={60,1};s.HSyncFreq={th*60,1};s.PixelRate=u64(tw)*th*60;
  s.ScanLineOrdering=D3DDDI_VSSLO_PROGRESSIVE;return s;
 }
-static NTSTATUS MonitorModes(HANDLE,const DXGKARG_RECOMMENDMONITORMODES* p){
+static NTSTATUS MonitorModes(HANDLE ctx,const DXGKARG_RECOMMENDMONITORMODES* p){
+ auto* a=(Adapter*)ctx;
+ u32 w=a->dispW?a->dispW:1280u,h=a->dispH?a->dispH:720u;
  auto i=p->pMonitorSourceModeSetInterface;
  D3DKMDT_MONITOR_SOURCE_MODE* m=nullptr;
  auto s=i->pfnCreateNewModeInfo(p->hMonitorSourceModeSet,&m);
  if(!NT_SUCCESS(s))return s;
- m->VideoSignalInfo=Signal();m->ColorBasis=D3DKMDT_CB_SRGB;
+ m->VideoSignalInfo=Signal(w,h);m->ColorBasis=D3DKMDT_CB_SRGB;
  m->Origin=D3DKMDT_MCO_DRIVER;m->Preference=D3DKMDT_MP_PREFERRED;
  m->ColorCoeffDynamicRanges={8,8,8,0};
  s=i->pfnAddMode(p->hMonitorSourceModeSet,m);
@@ -54,44 +57,82 @@ static NTSTATUS Topology(Adapter*a,D3DKMDT_HVIDPN h,const DXGK_VIDPN_INTERFACE**
  return valid?STATUS_SUCCESS:STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
 }
 static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
- auto h=p->hConstrainingVidPn;SIZE_T count=0;
+ auto* a=(Adapter*)ctx;
+ u32 w=a->dispW?a->dispW:1280u,h=a->dispH?a->dispH:720u;
+ auto vidpn=p->hConstrainingVidPn;SIZE_T count=0;
  const DXGK_VIDPN_INTERFACE* v;
- auto s=Topology((Adapter*)ctx,h,&v,&count);
+ auto s=Topology(a,vidpn,&v,&count);
  if(!NT_SUCCESS(s)||!count)return s;
  if(p->EnumPivotType!=D3DKMDT_EPT_VIDPNSOURCE){
   const DXGK_VIDPNSOURCEMODESET_INTERFACE* i;
   D3DKMDT_HVIDPNSOURCEMODESET set;
-  s=v->pfnCreateNewSourceModeSet(h,0,&set,&i);
+  s=v->pfnCreateNewSourceModeSet(vidpn,0,&set,&i);
   if(!NT_SUCCESS(s))return s;
   D3DKMDT_VIDPN_SOURCE_MODE* m;
   s=i->pfnCreateNewModeInfo(set,&m);
   if(NT_SUCCESS(s)){
    m->Type=D3DKMDT_RMT_GRAPHICS;
    auto& g=m->Format.Graphics;
-   g.PrimSurfSize=g.VisibleRegionSize={1280,720};g.Stride=5120;
+   g.PrimSurfSize=g.VisibleRegionSize={w,h};g.Stride=w*4u;
    g.PixelFormat=D3DDDIFMT_A8R8G8B8;g.ColorBasis=D3DKMDT_CB_SCRGB;g.PixelValueAccessMode=D3DKMDT_PVAM_DIRECT;
    s=i->pfnAddMode(set,m);
    if(!NT_SUCCESS(s))i->pfnReleaseModeInfo(set,m);
   }
-  if(NT_SUCCESS(s))s=v->pfnAssignSourceModeSet(h,0,set);
-  if(!NT_SUCCESS(s)){v->pfnReleaseSourceModeSet(h,set);return s;}
+  if(NT_SUCCESS(s))s=v->pfnAssignSourceModeSet(vidpn,0,set);
+  if(!NT_SUCCESS(s)){v->pfnReleaseSourceModeSet(vidpn,set);return s;}
  }
  if(p->EnumPivotType!=D3DKMDT_EPT_VIDPNTARGET){
   const DXGK_VIDPNTARGETMODESET_INTERFACE* i;
   D3DKMDT_HVIDPNTARGETMODESET set;
-  s=v->pfnCreateNewTargetModeSet(h,0,&set,&i);
+  s=v->pfnCreateNewTargetModeSet(vidpn,0,&set,&i);
   if(!NT_SUCCESS(s))return s;
   D3DKMDT_VIDPN_TARGET_MODE* m;
   s=i->pfnCreateNewModeInfo(set,&m);
   if(NT_SUCCESS(s)){
-   m->VideoSignalInfo=Signal();m->Preference=D3DKMDT_MP_PREFERRED;
+   m->VideoSignalInfo=Signal(w,h);m->Preference=D3DKMDT_MP_PREFERRED;
    s=i->pfnAddMode(set,m);
    if(!NT_SUCCESS(s))i->pfnReleaseModeInfo(set,m);
   }
-  if(NT_SUCCESS(s))s=v->pfnAssignTargetModeSet(h,0,set);
-  if(!NT_SUCCESS(s))v->pfnReleaseTargetModeSet(h,set);
+  if(NT_SUCCESS(s))s=v->pfnAssignTargetModeSet(vidpn,0,set);
+  if(!NT_SUCCESS(s))v->pfnReleaseTargetModeSet(vidpn,set);
  }
  return s;
+}
+static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p){
+ if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
+ auto* a=(Adapter*)h;
+ a->visible=p->Visible!=FALSE;
+ if(KeGetCurrentIrql()==PASSIVE_LEVEL){
+  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
+  if(a->online&&!a->fault){
+   ApplyScanout(a,a->visible?a->activePrimary:nullptr,a->visible);
+  }
+  KeReleaseMutex(&a->lock,FALSE);
+ }
+ return STATUS_SUCCESS;
+}
+static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
+ if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
+ auto* a=(Adapter*)h;
+ auto* al=(VkbAlloc*)p->hAllocation;
+ if(al&&al->resId){
+  if(KeGetCurrentIrql()==PASSIVE_LEVEL){
+   KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
+   a->activePrimary=al;
+   if(a->visible&&a->online&&!a->fault)ApplyScanout(a,al,true);
+   KeReleaseMutex(&a->lock,FALSE);
+  }else{
+   SignalFlip(a,al);
+  }
+ }
+ return STATUS_SUCCESS;
+}
+static NTSTATUS CtrlIrq(HANDLE h,DXGK_INTERRUPT_TYPE type,BOOLEAN enable){
+ auto* a=(Adapter*)h;
+ if(type==DXGK_INTERRUPT_CRTC_VSYNC){
+  InterlockedExchange(&a->vsyncEnabled,enable?1:0);
+ }
+ return STATUS_SUCCESS;
 }
 void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiQueryChildRelations=Relations;d.DxgkDdiQueryChildStatus=Child;
@@ -110,7 +151,7 @@ void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
   p->VidPnHWCaps.DriverRotation=0;p->VidPnHWCaps.DriverScaling=0;p->VidPnHWCaps.DriverCloning=0;
   p->VidPnHWCaps.DriverColorConvert=0;p->VidPnHWCaps.DriverLinkedAdapaterOutput=0;p->VidPnHWCaps.DriverRemoteDisplay=0;
   return STATUS_SUCCESS;};
- d.DxgkDdiSetVidPnSourceVisibility=[](HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p)->NTSTATUS{((Adapter*)h)->visible=p->Visible;return STATUS_SUCCESS;};
- d.DxgkDdiSetVidPnSourceAddress=[](HANDLE,const DXGKARG_SETVIDPNSOURCEADDRESS*)->NTSTATUS{return STATUS_SUCCESS;};
- d.DxgkDdiControlInterrupt=[](HANDLE,DXGK_INTERRUPT_TYPE,BOOLEAN)->NTSTATUS{return STATUS_SUCCESS;};
+ d.DxgkDdiSetVidPnSourceVisibility=SetVisibility;
+ d.DxgkDdiSetVidPnSourceAddress=SetAddress;
+ d.DxgkDdiControlInterrupt=CtrlIrq;
 }

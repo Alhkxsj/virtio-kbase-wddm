@@ -13,6 +13,9 @@ static void Dpc(PVOID ctx){
   for(auto& q:a->q)Drain(a,q);
   ULONG events=READ_REGISTER_ULONG((PULONG)a->config);
   if(events)Write32(a->config+4,events);
+  if(InterlockedExchange(&a->flipPending,0)){
+   KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);
+  }
   // Split avail.flags stays zero. Recheck both rings before leaving.
   KeMemoryBarrier();
   for(auto& q:a->q)Drain(a,q);

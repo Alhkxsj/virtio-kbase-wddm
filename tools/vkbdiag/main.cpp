@@ -4,20 +4,34 @@
 #include <cstring>
 #include <cstdlib>
 #include "../../include/vkb_abi.h"
+static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
+ char* end=nullptr;
+ unsigned long v=strtoul(s,&end,10);
+ if(!s[0]||*end||!v||v>maxVal)return false;
+ *out=(uint32_t)v;
+ return true;
+}
 int main(int argc,char** argv){
  if(argc==2&&!strcmp(argv[1],"--self-test")){
   if(!Golden())return 1;
   puts("{\"abi\":1,\"passed\":true}");return 0;
  }
  Packet p{};p.h.size=sizeof p;p.h.major=1;
- if(argc==2&&!strcmp(argv[1],"--info"))p.h.op=1;
- else if(argc==2&&!strcmp(argv[1],"--arena-probe"))p.h.op=3;
+ if(argc==2&&!strcmp(argv[1],"--info"))p.h.op=VKB_ESC_QUERY_INFO;
+ else if(argc==2&&!strcmp(argv[1],"--arena-probe"))p.h.op=VKB_ESC_PROBE_ARENA;
  else if(argc==3&&!strcmp(argv[1],"--nop-bench")){
-  char* end;p.count=strtoul(argv[2],&end,10);
-  if(*end||!p.count||p.count>100000)return 2;
-  p.h.op=2;
+  if(!ParseCount(argv[2],100000,&p.count))return 2;
+  p.h.op=VKB_ESC_RUN_NOP_BENCH;
+ }else if((argc==2||argc==3)&&!strcmp(argv[1],"--scanout-test")){
+  p.count=100;
+  if(argc==3&&!ParseCount(argv[2],500,&p.count))return 2;
+  p.h.op=VKB_ESC_SCANOUT_TEST;
+ }else if((argc==2||argc==3)&&!strcmp(argv[1],"--cursor-test")){
+  p.count=1000;
+  if(argc==3&&!ParseCount(argv[2],50000,&p.count))return 2;
+  p.h.op=VKB_ESC_CURSOR_TEST;
  }else return 2;
- if(p.h.op!=1){
+ if(p.h.op!=VKB_ESC_QUERY_INFO){
   HANDLE token;TOKEN_PRIVILEGES t{};t.PrivilegeCount=1;t.Privileges[0].Attributes=SE_PRIVILEGE_ENABLED;
   if(!OpenProcessToken(GetCurrentProcess(),TOKEN_ADJUST_PRIVILEGES,&token))return 3;
   LookupPrivilegeValueW(nullptr,L"SeDebugPrivilege",&t.Privileges[0].Luid);
@@ -33,7 +47,12 @@ int main(int argc,char** argv){
   D3DKMT_ESCAPE e{};e.hAdapter=a.hAdapter;e.Type=D3DKMT_ESCAPE_DRIVERPRIVATE;
   e.pPrivateDriverData=&p;e.PrivateDriverDataSize=sizeof p;
   if(rc&&D3DKMTQueryAdapterInfo(&q)>=0&&D3DKMTEscape(&e)>=0&&p.capset==6){
-   printf("{\"luid\":\"%08lx%08lx\",\"bar\":[%llu,%llu,%llu],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u}\n",a.AdapterLuid.HighPart,a.AdapterLuid.LowPart,p.bar[0],p.bar[1],p.bar[2],p.queues[0],p.queues[1],p.gpu,p.caps,p.capset,p.props,p.completed);
+   printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%llu,%llu,%llu],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%llx\"}\n",
+    a.AdapterLuid.HighPart,a.AdapterLuid.LowPart,
+    p.subVendor,p.subSystem,p.width,p.height,
+    p.bar[0],p.bar[1],p.bar[2],p.queues[0],p.queues[1],
+    p.gpu,p.caps,p.capset,p.props,p.completed,
+    p.scanoutResId,p.activePrimaryResId,(unsigned long long)p.scanoutVa);
    rc=0;
   }
   D3DKMT_CLOSEADAPTER close{a.hAdapter};D3DKMTCloseAdapter(&close);
