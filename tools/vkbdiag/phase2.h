@@ -23,7 +23,7 @@ struct Device {
  }
  void Init(){
   Escape(VKB_ESC_CTX_INIT,info);
-  Require(info.ctxId>=2&&info.gpuId==0xD8301015&&info.arenaGpuVa,"device-properties");
+  Require(info.ctxId>=2&&info.gpuId==0xD8300015&&info.arenaGpuVa,"device-properties");
  }
  u32 last=0;
  template<class T> void SubmitCmd(const T& req,void* dst=nullptr,u32 n=0){
