@@ -118,8 +118,7 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    return STATUS_SUCCESS;
   }
  case DXGKQAITYPE_64BITONLYCAPS:
-  if(q->OutputDataSize<sizeof(DXGK_64BITONLYCAPS))return STATUS_BUFFER_TOO_SMALL;
-  RtlZeroMemory(q->pOutputData,sizeof(DXGK_64BITONLYCAPS));
+  if(q->pOutputData&&q->OutputDataSize)RtlZeroMemory(q->pOutputData,q->OutputDataSize);
   return STATUS_SUCCESS;
  default:
   TraceReg(L"TraceQaiUnsup",(ULONG)q->Type);
@@ -161,9 +160,9 @@ static NTSTATUS CreateCtx(HANDLE ctx,DXGKARG_CREATECONTEXT* p){
  return STATUS_SUCCESS;
 }
 static NTSTATUS DestroyCtx(HANDLE){return STATUS_SUCCESS;}
-static NTSTATUS QueryFence(HANDLE ctx,UINT* fence){
+static NTSTATUS QueryFence(HANDLE ctx,DXGKARG_QUERYCURRENTFENCE* fence){
  if(!fence)return STATUS_INVALID_PARAMETER;
- *fence=(UINT)((Adapter*)ctx)->prefix;
+ fence->CurrentFence=(UINT)((Adapter*)ctx)->prefix;
  return STATUS_SUCCESS;
 }
 void InstallAdapter(DRIVER_INITIALIZATION_DATA& d){
