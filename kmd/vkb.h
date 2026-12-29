@@ -23,6 +23,7 @@ struct Adapter {
  volatile LONG online,pending,fault;
  bool context,blob,visible;
  u32 seq;
+ volatile LONG wddmFence;
  u64 issued,prefix;
  Packet info;
 };

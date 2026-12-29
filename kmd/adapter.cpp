@@ -190,18 +190,53 @@ static NTSTATUS CreateCtx(HANDLE ctx,DXGKARG_CREATECONTEXT* p){
  p->hContext=ctx;
  p->ContextInfo={};
  p->ContextInfo.DmaBufferSize=4096;
- p->ContextInfo.DmaBufferSegmentSet=1;
+ p->ContextInfo.DmaBufferSegmentSet=0;
  p->ContextInfo.DmaBufferPrivateDataSize=64;
  p->ContextInfo.AllocationListSize=16;
- p->ContextInfo.PatchLocationListSize=16;
+ p->ContextInfo.PatchLocationListSize=0;
+ p->ContextInfo.Caps.NoPatchingRequired=1;
  TraceReg(L"TraceStage",8);
  return STATUS_SUCCESS;
 }
 static NTSTATUS DestroyCtx(HANDLE){return STATUS_SUCCESS;}
 static NTSTATUS QueryFence(HANDLE ctx,DXGKARG_QUERYCURRENTFENCE* fence){
  if(!fence)return STATUS_INVALID_PARAMETER;
- fence->CurrentFence=(UINT)((Adapter*)ctx)->prefix;
+ fence->CurrentFence=(UINT)InterlockedCompareExchange(&((Adapter*)ctx)->wddmFence,0,0);
  return STATUS_SUCCESS;
+}
+struct DmaNotifyCtx {
+ Adapter* a;
+ UINT fenceId,node,engine;
+};
+static BOOLEAN NotifyDmaRoutine(PVOID param){
+ auto* n=(DmaNotifyCtx*)param;
+ DXGKARGCB_NOTIFY_INTERRUPT_DATA d{};
+ d.InterruptType=DXGK_INTERRUPT_DMA_COMPLETED;
+ d.DmaCompleted.SubmissionFenceId=n->fenceId;
+ d.DmaCompleted.NodeOrdinal=n->node;
+ d.DmaCompleted.EngineOrdinal=n->engine;
+ n->a->dx.DxgkCbNotifyInterrupt(n->a->dx.DeviceHandle,&d);
+ n->a->dx.DxgkCbQueueDpc(n->a->dx.DeviceHandle);
+ return TRUE;
+}
+static NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine){
+ InterlockedExchange(&a->wddmFence,(LONG)fenceId);
+ DmaNotifyCtx n{a,fenceId,node,engine};
+ BOOLEAN ret=FALSE;
+ return a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyDmaRoutine,&n,0,&ret);
+}
+static NTSTATUS BuildPaging(HANDLE,DXGKARG_BUILDPAGINGBUFFER* p){
+ if(!p)return STATUS_INVALID_PARAMETER;
+ // Phase 1a handles system paging-process bookkeeping; real GPUVA/residency moves to Phase 2.
+ return STATUS_SUCCESS;
+}
+static NTSTATUS SubmitCmd(HANDLE ctx,const DXGKARG_SUBMITCOMMAND* p){
+ if(!p)return STATUS_INVALID_PARAMETER;
+ return CompleteWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
+}
+static NTSTATUS SubmitCmdVirtual(HANDLE ctx,const DXGKARG_SUBMITCOMMANDVIRTUAL* p){
+ if(!p)return STATUS_INVALID_PARAMETER;
+ return CompleteWddmFence((Adapter*)ctx,p->SubmissionFenceId,p->NodeOrdinal,p->EngineOrdinal);
 }
 static VOID SetRootPt(HANDLE,const DXGKARG_SETROOTPAGETABLE*){}
 static SIZE_T GetRootPtSize(HANDLE,DXGKARG_GETROOTPAGETABLESIZE* p){
@@ -219,6 +254,9 @@ void InstallAdapter(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiCreateProcess=CreateProc;d.DxgkDdiDestroyProcess=DestroyProc;
  d.DxgkDdiCreateDevice=CreateDev;d.DxgkDdiDestroyDevice=DestroyDev;
  d.DxgkDdiCreateContext=CreateCtx;d.DxgkDdiDestroyContext=DestroyCtx;
+ d.DxgkDdiBuildPagingBuffer=BuildPaging;
+ d.DxgkDdiSubmitCommand=SubmitCmd;
+ d.DxgkDdiSubmitCommandVirtual=SubmitCmdVirtual;
  d.DxgkDdiQueryCurrentFence=QueryFence;
  d.DxgkDdiSetRootPageTable=SetRootPt;
  d.DxgkDdiGetRootPageTableSize=GetRootPtSize;
