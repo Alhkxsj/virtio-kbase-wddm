@@ -9,13 +9,13 @@ void InitDebugTrace(){
  tbl[0].DefaultType=(REG_DWORD<<RTL_QUERY_REGISTRY_TYPECHECK_SHIFT)|REG_DWORD;
  tbl[0].DefaultData=&def;
  tbl[0].DefaultLength=sizeof(def);
- if(NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,L"vkbase",tbl,nullptr,nullptr))&&val){
+ if(NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",tbl,nullptr,nullptr))&&val){
   InterlockedExchange(&gDebugTrace,1);
  }
 }
 void TraceReg(PCWSTR name, ULONG value){
  if(InterlockedCompareExchange(&gDebugTrace,0,0)&&KeGetCurrentIrql()==PASSIVE_LEVEL){
-  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase",name,REG_DWORD,&value,sizeof(value));
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",name,REG_DWORD,&value,sizeof(value));
  }
 }
 static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){

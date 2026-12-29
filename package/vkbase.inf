@@ -43,7 +43,7 @@ ServiceBinary=%13%\vkbase_kmd.sys
 AddReg=ServiceSettings
 
 [ServiceSettings]
-HKR,,DebugTrace,0x00010001,0
+HKR,Parameters,DebugTrace,0x00010001,0
 
 [DestinationDirs]
 DriverFiles=13
