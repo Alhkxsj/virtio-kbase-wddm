@@ -43,6 +43,7 @@ inline int d2dTest(){
  UINT presents=0;
  uint32_t bgPx=0,redPx=0,greenPx=0;
  UINT litTextPixels=0;
+ bool umd=false,warp=false;
  const char* step="Setup";
  HRESULT result=S_OK;
  auto check=[](HRESULT hr){if(FAILED(hr))throw hr;};
@@ -214,10 +215,12 @@ inline int d2dTest(){
    ++presents;
   }
   d2dCtx->SetTarget(nullptr);
+  umd=GetModuleHandleW(L"vkbase_d3d11.dll")!=nullptr;
+  warp=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
  }catch(const HRESULT& hr){result=hr;}
  if(result==S_OK)step="Done";
- const bool umd=GetModuleHandleW(L"vkbase_d3d11.dll")!=nullptr;
- const bool warp=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
+ if(!umd)umd=GetModuleHandleW(L"vkbase_d3d11.dll")!=nullptr;
+ if(!warp)warp=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
  const bool pass=result==S_OK&&presents==3&&litTextPixels>=20u&&umd&&!warp;
  printf("{\"d2dTest\":%s,\"hr\":\"0x%08lx\",\"step\":\"%s\",\"presents\":%u,"
         "\"bg\":\"0x%08x\",\"red\":\"0x%08x\",\"green\":\"0x%08x\","
@@ -235,6 +238,7 @@ inline int soakTest(){
  UINT resizes=0;
  UINT deviceCycles=0;
  uint32_t win0Pixel=0,win1Pixel=0;
+ bool umd=false,warp=false;
  const char* step="Setup";
  HRESULT result=S_OK;
  auto check=[](HRESULT hr){if(FAILED(hr))throw hr;};
@@ -344,6 +348,8 @@ inline int soakTest(){
     check(dev->GetDeviceRemovedReason());
     multiWindowPresents+=2;
    }
+   umd=GetModuleHandleW(L"vkbase_d3d11.dll")!=nullptr;
+   warp=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
   }
 
   step="DeviceCycleSoak";
@@ -400,12 +406,12 @@ inline int soakTest(){
    ctx->Unmap(stg.Get(),0);
    if(px!=expect)throw E_FAIL;
    check(dev->GetDeviceRemovedReason());
+   if(GetModuleHandleW(L"vkbase_d3d11.dll")==nullptr)umd=false;
+   if(GetModuleHandleW(L"d3d10warp.dll")!=nullptr)warp=true;
    ++deviceCycles;
   }
  }catch(const HRESULT& hr){result=hr;}
  if(result==S_OK)step="Done";
- const bool umd=GetModuleHandleW(L"vkbase_d3d11.dll")!=nullptr;
- const bool warp=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
  const bool pass=result==S_OK&&multiWindowPresents==32&&resizes==2&&deviceCycles==8&&umd&&!warp;
  printf("{\"soakTest\":%s,\"hr\":\"0x%08lx\",\"step\":\"%s\","
         "\"multiWindowPresents\":%u,\"resizes\":%u,"
