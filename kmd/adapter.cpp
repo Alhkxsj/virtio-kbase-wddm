@@ -1,5 +1,11 @@
 #include "vkb.h"
+void TraceReg(PCWSTR name, ULONG value){
+ if(KeGetCurrentIrql()==PASSIVE_LEVEL){
+  RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase",name,REG_DWORD,&value,sizeof(value));
+ }
+}
 static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
+ TraceReg(L"TraceStage",1);
  auto a=(Adapter*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Adapter),'abkV');
  if(!a)return STATUS_INSUFFICIENT_RESOURCES;
  KeInitializeMutex(&a->lock,0);a->pdo=p;*out=a;return STATUS_SUCCESS;
@@ -7,10 +13,20 @@ static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
 static NTSTATUS Restart(PVOID ctx){
  auto a=(Adapter*)ctx;
  a->fault=0;a->prefix=a->issued=a->seq=0;
+ TraceReg(L"TraceStage",2);
  auto s=Pci(a);
- if(NT_SUCCESS(s))s=Init(a);
+ TraceReg(L"TracePci",(ULONG)s);
+ if(NT_SUCCESS(s)){
+  TraceReg(L"TraceStage",3);
+  s=Init(a);
+  TraceReg(L"TraceInit",(ULONG)s);
+ }
  if(!NT_SUCCESS(s))Shutdown(a);
- else InterlockedExchange(&a->online,1);
+ else{
+  InterlockedExchange(&a->online,1);
+  TraceReg(L"TraceStage",4);
+  TraceReg(L"TraceGpuId",a->info.gpu);
+ }
  return s;
 }
 static NTSTATUS Start(PVOID ctx,DXGK_START_INFO*,DXGKRNL_INTERFACE* dx,ULONG* v,ULONG* c){
@@ -94,15 +110,72 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
   if(q->OutputDataSize<sizeof(UINT))return STATUS_BUFFER_TOO_SMALL;
   *(UINT*)q->pOutputData=sizeof(UINT64);
   return STATUS_SUCCESS;
+ case DXGKQAITYPE_WDDMDEVICECAPS:
+  if(q->OutputDataSize<sizeof(DXGK_WDDMDEVICECAPS))return STATUS_BUFFER_TOO_SMALL;
+  {
+   auto c=(DXGK_WDDMDEVICECAPS*)q->pOutputData;*c={};
+   c->WDDMVersion=DXGKDDI_WDDMv2_2;
+   return STATUS_SUCCESS;
+  }
+ case DXGKQAITYPE_64BITONLYCAPS:
+  if(q->OutputDataSize<sizeof(DXGK_64BITONLYCAPS))return STATUS_BUFFER_TOO_SMALL;
+  RtlZeroMemory(q->pOutputData,sizeof(DXGK_64BITONLYCAPS));
+  return STATUS_SUCCESS;
  default:
+  TraceReg(L"TraceQaiUnsup",(ULONG)q->Type);
   return STATUS_NOT_SUPPORTED;
  }
+}
+static NTSTATUS GetNodeMeta(HANDLE,UINT idx,DXGK_NODEMETADATA* meta){
+ if(idx!=0||!meta)return STATUS_INVALID_PARAMETER;
+ *meta={};
+ meta->EngineType=DXGK_ENGINE_TYPE_3D;
+ RtlCopyMemory(meta->FriendlyName,L"3D",sizeof(L"3D"));
+ TraceReg(L"TraceStage",5);
+ return STATUS_SUCCESS;
+}
+static NTSTATUS CreateProc(HANDLE,DXGKARG_CREATEPROCESS* p){
+ if(!p)return STATUS_INVALID_PARAMETER;
+ p->hKmdProcess=(HANDLE)0x50524F43ULL;
+ TraceReg(L"TraceStage",6);
+ return STATUS_SUCCESS;
+}
+static NTSTATUS DestroyProc(HANDLE,HANDLE){return STATUS_SUCCESS;}
+static NTSTATUS CreateDev(HANDLE ctx,DXGKARG_CREATEDEVICE* p){
+ if(!p)return STATUS_INVALID_PARAMETER;
+ p->hDevice=ctx;
+ TraceReg(L"TraceStage",7);
+ return STATUS_SUCCESS;
+}
+static NTSTATUS DestroyDev(HANDLE){return STATUS_SUCCESS;}
+static NTSTATUS CreateCtx(HANDLE ctx,DXGKARG_CREATECONTEXT* p){
+ if(!p)return STATUS_INVALID_PARAMETER;
+ p->hContext=ctx;
+ p->ContextInfo={};
+ p->ContextInfo.DmaBufferSize=4096;
+ p->ContextInfo.DmaBufferSegmentSet=1;
+ p->ContextInfo.DmaBufferPrivateDataSize=64;
+ p->ContextInfo.AllocationListSize=16;
+ p->ContextInfo.PatchLocationListSize=16;
+ TraceReg(L"TraceStage",8);
+ return STATUS_SUCCESS;
+}
+static NTSTATUS DestroyCtx(HANDLE){return STATUS_SUCCESS;}
+static NTSTATUS QueryFence(HANDLE ctx,UINT* fence){
+ if(!fence)return STATUS_INVALID_PARAMETER;
+ *fence=(UINT)((Adapter*)ctx)->prefix;
+ return STATUS_SUCCESS;
 }
 void InstallAdapter(DRIVER_INITIALIZATION_DATA& d){
  d.DxgkDdiAddDevice=Add;d.DxgkDdiStartDevice=Start;d.DxgkDdiStopDevice=Stop;
  d.DxgkDdiStopDeviceAndReleasePostDisplayOwnership=StopAndRelease;
  d.DxgkDdiSystemDisplayEnable=SysDisplayEnable;d.DxgkDdiSystemDisplayWrite=SysDisplayWrite;
  d.DxgkDdiRemoveDevice=Remove;d.DxgkDdiSetPowerState=Power;d.DxgkDdiQueryAdapterInfo=Query;
+ d.DxgkDdiGetNodeMetadata=GetNodeMeta;
+ d.DxgkDdiCreateProcess=CreateProc;d.DxgkDdiDestroyProcess=DestroyProc;
+ d.DxgkDdiCreateDevice=CreateDev;d.DxgkDdiDestroyDevice=DestroyDev;
+ d.DxgkDdiCreateContext=CreateCtx;d.DxgkDdiDestroyContext=DestroyCtx;
+ d.DxgkDdiQueryCurrentFence=QueryFence;
  d.DxgkDdiResetFromTimeout=[](HANDLE h)->NTSTATUS{InterlockedExchange(&((Adapter*)h)->fault,1);return Stop(h);};
  d.DxgkDdiRestartFromTimeout=Restart;
  d.DxgkDdiResetDevice=[](PVOID h){InterlockedExchange(&((Adapter*)h)->fault,1);};

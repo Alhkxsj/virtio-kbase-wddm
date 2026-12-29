@@ -44,3 +44,4 @@ void InstallVidpn(DRIVER_INITIALIZATION_DATA&);
 void InstallAdapter(DRIVER_INITIALIZATION_DATA&);
 void InstallIrq(DRIVER_INITIALIZATION_DATA&);
 void InstallEscape(DRIVER_INITIALIZATION_DATA&);
+void TraceReg(PCWSTR name, ULONG value);

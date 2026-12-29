@@ -104,6 +104,6 @@ void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
   p->VidPnHWCaps.DriverColorConvert=0;p->VidPnHWCaps.DriverLinkedAdapaterOutput=0;p->VidPnHWCaps.DriverRemoteDisplay=0;
   return STATUS_SUCCESS;};
  d.DxgkDdiSetVidPnSourceVisibility=[](HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p)->NTSTATUS{((Adapter*)h)->visible=p->Visible;return STATUS_SUCCESS;};
- d.DxgkDdiSetVidPnSourceAddress=[](HANDLE,const DXGKARG_SETVIDPNSOURCEADDRESS*)->NTSTATUS{return STATUS_NOT_SUPPORTED;};
- d.DxgkDdiControlInterrupt=[](HANDLE,DXGK_INTERRUPT_TYPE,BOOLEAN)->NTSTATUS{return STATUS_NOT_SUPPORTED;};
+ d.DxgkDdiSetVidPnSourceAddress=[](HANDLE,const DXGKARG_SETVIDPNSOURCEADDRESS*)->NTSTATUS{return STATUS_SUCCESS;};
+ d.DxgkDdiControlInterrupt=[](HANDLE,DXGK_INTERRUPT_TYPE,BOOLEAN)->NTSTATUS{return STATUS_SUCCESS;};
 }
