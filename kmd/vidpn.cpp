@@ -1,15 +1,22 @@
 #include "vkb.h"
 static NTSTATUS Relations(PVOID,DXGK_CHILD_DESCRIPTOR* children,ULONG bytes){
+ TraceReg(L"TraceRel",bytes);
  if(bytes<2*sizeof(*children))return STATUS_BUFFER_TOO_SMALL;
  RtlZeroMemory(children,bytes);
  children->ChildDeviceType=TypeVideoOutput;children->ChildUid=1;
  children->ChildCapabilities.HpdAwareness=HpdAwarenessAlwaysConnected;
  children->ChildCapabilities.Type.VideoOutput.InterfaceTechnology=D3DKMDT_VOT_INTERNAL;
+ children->ChildCapabilities.Type.VideoOutput.MonitorOrientationAwareness=D3DKMDT_MOA_NONE;
+ children->ChildCapabilities.Type.VideoOutput.SupportsSdtvModes=FALSE;
+ TraceReg(L"TraceStage",10);
  return STATUS_SUCCESS;
 }
 static NTSTATUS Child(PVOID,DXGK_CHILD_STATUS* c,BOOLEAN){
- if(c->ChildUid!=1||c->Type!=StatusConnection)return STATUS_NOT_SUPPORTED;
- c->HotPlug.Connected=TRUE;return STATUS_SUCCESS;
+ TraceReg(L"TraceStage",11);
+ if(c->ChildUid!=1)return STATUS_INVALID_PARAMETER;
+ if(c->Type==StatusConnection){c->HotPlug.Connected=TRUE;return STATUS_SUCCESS;}
+ if(c->Type==StatusRotation){c->Rotation.Angle=0;return STATUS_SUCCESS;}
+ return STATUS_NOT_SUPPORTED;
 }
 static D3DKMDT_VIDEO_SIGNAL_INFO Signal(){
  D3DKMDT_VIDEO_SIGNAL_INFO s{};

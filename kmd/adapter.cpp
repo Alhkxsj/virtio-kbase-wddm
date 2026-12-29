@@ -35,6 +35,7 @@ static NTSTATUS Start(PVOID ctx,DXGK_START_INFO*,DXGKRNL_INTERFACE* dx,ULONG* v,
 }
 static NTSTATUS Stop(PVOID ctx){
  auto a=(Adapter*)ctx;
+ TraceReg(L"TraceStop",1);
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
  Shutdown(a);KeReleaseMutex(&a->lock,FALSE);return STATUS_SUCCESS;
 }
