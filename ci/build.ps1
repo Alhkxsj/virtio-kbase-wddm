@@ -46,7 +46,17 @@ try {
  Import-Certificate -FilePath vkbase.cer -CertStoreLocation Cert:\LocalMachine\Root
  function SignFile($f){
   & "$bin/signtool.exe" sign /fd SHA256 /sha1 $c.Thumbprint $f
-  & "$bin/signtool.exe" verify /kp /v $f
+  & "$bin/signtool.exe" verify /pa /v $f
+  if((Get-AuthenticodeSignature $f).SignerCertificate.Thumbprint -ne $c.Thumbprint){throw "Unexpected signer: $f"}
+  # A test-only certificate must not be trusted for retail kernel loading.
+  $PSNativeCommandUseErrorActionPreference=$false
+  $policy=& "$bin/signtool.exe" verify /kp /v $f 2>&1
+  $code=$LASTEXITCODE
+  $PSNativeCommandUseErrorActionPreference=$true
+  $policy | Out-Host
+  if($code -ne 1 -or ($policy -join ' ') -notmatch 'Signing Cert does not chain to a Microsoft Root Cert' -or ($policy -join ' ') -notmatch 'Number of errors: 1\b'){throw "Unexpected retail policy result for $f"}
+  Write-Host "Test-only $f verified. Retail kernel trust rejected as required."
+  $global:LASTEXITCODE=0
  }
  SignFile vkbase_kmd.sys
  SignFile vkbdiag.exe
