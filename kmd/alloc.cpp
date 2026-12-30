@@ -193,6 +193,7 @@ static void FreeAlloc(Adapter*a,VkbAlloc*al){
  if(!al)return;
  InterlockedCompareExchangePointer(&a->pendingFlip,nullptr,al->token);
  if(a->activePrimary==al){
+  a->freedPrimary=al->resId;
   if(a->online&&!a->fault)ApplyScanout(a,nullptr,false);
   SetActivePrimary(a,nullptr);
  }

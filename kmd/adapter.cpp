@@ -109,6 +109,7 @@ static NTSTATUS Stop(PVOID ctx){
  TraceReg(L"TraceStop",1);
  StopWorker(a);
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
+ ++a->stops;
  // Context IDs, mappings and imports cease to exist on transport reset.
  // Keep OS handles valid for late close/destroy, never recycle stale host IDs.
  for(auto l=a->devices.Flink;l!=&a->devices;l=l->Flink){

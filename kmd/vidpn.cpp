@@ -171,6 +171,7 @@ static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p
 static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
+ InterlockedIncrement(&a->addressCalls);
  if(!p->hAllocation||!a->online)return STATUS_INVALID_PARAMETER;
  if(KeGetCurrentIrql()!=PASSIVE_LEVEL){
   SignalFlip(a,p->hAllocation);

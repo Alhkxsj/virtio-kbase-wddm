@@ -89,7 +89,13 @@ int main(int argc,char** argv){
   if(!enabled)return 3;
  }
  D3DKMT_ENUMADAPTERS list{};
- if(D3DKMTEnumAdapters(&list)<0)return 4;
+ const NTSTATUS enumeration=D3DKMTEnumAdapters(&list);
+ if(enumeration<0){
+  fprintf(stderr,"D3DKMTEnumAdapters failed 0x%08lx\n",ULONG(enumeration));
+  return 4;
+ }
+ const Packet request=p;
+ bool matched=false;
  int rc=5;
  for(UINT i=0;i<list.NumAdapters;i++){
   auto a=list.Adapters[i];D3DKMT_QUERYADAPTERINFO q{};
@@ -97,22 +103,32 @@ int main(int argc,char** argv){
   q.hAdapter=a.hAdapter;q.Type=KMTQAITYPE_ADAPTERADDRESS;q.pPrivateDriverData=&addr;q.PrivateDriverDataSize=sizeof addr;
   D3DKMT_ESCAPE e{};e.hAdapter=a.hAdapter;e.Type=D3DKMT_ESCAPE_DRIVERPRIVATE;
   e.pPrivateDriverData=&p;e.PrivateDriverDataSize=sizeof p;
-  if(rc==5&&D3DKMTQueryAdapterInfo(&q)>=0&&D3DKMTEscape(&e)>=0&&p.capset==6){
-   if(child)rc=phase2::Child(a.hAdapter,argv[2],argv[3],argc==5);
-   else if(umdLive)rc=umd_live::Run(a.hAdapter);
-   else if(clockProbe)rc=ClockProbe(a.hAdapter);
-   else if(phaseTest)rc=phase2::Run(a.hAdapter,image);else{
-   printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%" PRIu64 ",%" PRIu64 ",%" PRIu64 "],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%" PRIx64 "\"}\n",
-    ULONG(a.AdapterLuid.HighPart),a.AdapterLuid.LowPart,
-    p.subVendor,p.subSystem,p.width,p.height,
-    p.bar[0],p.bar[1],p.bar[2],p.queues[0],p.queues[1],
-    p.gpu,p.caps,p.capset,p.props,p.completed,
-    p.scanoutResId,p.activePrimaryResId,p.scanoutVa);
-   rc=0;}
+  if(!matched){
+   p=request;
+   const NTSTATUS query=D3DKMTQueryAdapterInfo(&q);
+   const NTSTATUS status=query<0?query:D3DKMTEscape(&e);
+   matched=status>=0&&p.capset==6;
+   if(!matched&&argc==2&&!strcmp(argv[1],"--info"))
+    fprintf(stderr,"adapter %08lx%08lx sources=%u %s status=0x%08lx capset=%u\n",
+     ULONG(a.AdapterLuid.HighPart),a.AdapterLuid.LowPart,a.NumOfSources,
+     query<0?"QueryAdapterInfo":"Escape",ULONG(status),status<0?0u:p.capset);
+   if(matched){
+    if(child)rc=phase2::Child(a.hAdapter,argv[2],argv[3],argc==5);
+    else if(umdLive)rc=umd_live::Run(a.hAdapter);
+    else if(clockProbe)rc=ClockProbe(a.hAdapter);
+    else if(phaseTest)rc=phase2::Run(a.hAdapter,image);else{
+    printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%" PRIu64 ",%" PRIu64 ",%" PRIu64 "],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%" PRIx64 "\"}\n",
+     ULONG(a.AdapterLuid.HighPart),a.AdapterLuid.LowPart,
+     p.subVendor,p.subSystem,p.width,p.height,
+     p.bar[0],p.bar[1],p.bar[2],p.queues[0],p.queues[1],
+     p.gpu,p.caps,p.capset,p.props,p.completed,
+     p.scanoutResId,p.activePrimaryResId,p.scanoutVa);
+    rc=0;}
+   }
   }
   D3DKMT_CLOSEADAPTER close{a.hAdapter};
   const NTSTATUS closeSt=D3DKMTCloseAdapter(&close);(void)closeSt;
  }
- if(rc==5)puts("{\"error\":\"no matching adapter or diagnostic failed\"}");
+ if(!matched)puts("{\"error\":\"no matching adapter or diagnostic failed\"}");
  return rc;
 }

@@ -232,7 +232,7 @@ inline int run(){
  auto dll=LoadLibraryExW(L"vkbase_umd11.dll",nullptr,LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
  bool ok=dll&&test(dll);
  if(dll)FreeLibrary(dll);
- printf("{\"umd11\":%s,\"callbacks\":\"mock\"}\\n",ok?"true":"false");
+ printf("{\"umd11\":%s,\"callbacks\":\"mock\"}\n",ok?"true":"false");
  return ok?0:7;
 }
 }

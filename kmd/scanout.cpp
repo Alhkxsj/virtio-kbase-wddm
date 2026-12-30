@@ -147,6 +147,7 @@ static BOOLEAN NotifyVsyncRoutine(PVOID param){
  auto* a=(Adapter*)param;
  if(InterlockedCompareExchange(&a->vsyncEnabled,0,0)){
   DXGKARGCB_NOTIFY_INTERRUPT_DATA d{};
+  InterlockedIncrement(&a->vsyncCalls);
   d.InterruptType=DXGK_INTERRUPT_CRTC_VSYNC;
   d.CrtcVsync.VidPnTargetId=0;
   a->dx.DxgkCbNotifyInterrupt(a->dx.DeviceHandle,&d);
@@ -175,9 +176,10 @@ static VOID WorkerMain(PVOID ctx){
    auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
    if(!token)continue;
    auto al=Allocation(a,token);
-   if(!EnsureScanout(a,al))continue;
+   if(!EnsureScanout(a,al)){++a->failedFlips;continue;}
    if(a->visible)shown=ApplyScanout(a,al,true);
    if(!a->visible||shown)SetActivePrimary(a,al);
+   else ++a->failedFlips;
   }
   if(shown)NotifyVsync(a);
  }

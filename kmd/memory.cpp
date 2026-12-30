@@ -12,6 +12,19 @@ static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
  if(h.size!=sizeof request||h.major!=1||h.minor||h.flags||h.op<VKB_ESC_QUERY_INFO||h.op>VKB_ESC_CURSOR_TEST)return STATUS_INVALID_PARAMETER;
  if(h.op!=VKB_ESC_QUERY_INFO&&!SeSinglePrivilegeCheck(RtlConvertLongToLuid(SE_DEBUG_PRIVILEGE),UserMode))return STATUS_PRIVILEGE_NOT_HELD;
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
+ if(h.op==VKB_ESC_QUERY_INFO){
+  TraceReg(L"TraceOnline",ReadNoFence(&a->online));
+  TraceReg(L"TraceFault",ReadNoFence(&a->fault));
+  TraceReg(L"TraceStops",a->stops);
+  TraceReg(L"TraceVisible",a->visible?1u:0u);
+  TraceReg(L"TraceAddresses",ReadNoFence(&a->addressCalls));
+  TraceReg(L"TraceSelections",a->selections);
+  TraceReg(L"TraceFreedPrimary",a->freedPrimary);
+  TraceReg(L"TraceFailedFlips",a->failedFlips);
+  TraceReg(L"TraceVsync",ReadNoFence(&a->vsyncCalls));
+  TraceReg(L"TraceVsyncEnabled",ReadNoFence(&a->vsyncEnabled));
+  TraceReg(L"TraceLastResource",ReadNoFence(&a->nextResId));
+ }
  NTSTATUS s=STATUS_SUCCESS;
  if(!a->online||a->fault)s=STATUS_DEVICE_NOT_READY;
  else{

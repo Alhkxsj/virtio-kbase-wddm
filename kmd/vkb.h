@@ -72,6 +72,9 @@ struct Adapter {
  Packet info;
  SubmitBuffer submit;
  VkbAlloc* activePrimary;
+ // Sample under DeviceLock on diagnostic requests, never write the registry from DIRQL.
+ volatile LONG addressCalls,vsyncCalls;
+ ULONG selections,freedPrimary,stops,failedFlips;
  PVOID volatile pendingFlip;
  volatile LONG flipPending,workerStop,vsyncEnabled;
  KEVENT flipEvent,workerExited;
@@ -83,6 +86,7 @@ struct Adapter {
 };
 // DeviceLock protects the pointer. TDR diagnostics read only the cached ID.
 inline void SetActivePrimary(Adapter* a,VkbAlloc* al){
+ if(al)++a->selections;
  a->activePrimary=al;
  WriteUInt32NoFence(&a->info.activePrimaryResId,al?al->resId:0);
 }
