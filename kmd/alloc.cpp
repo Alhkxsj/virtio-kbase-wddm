@@ -1,5 +1,6 @@
 #include "vkb.h"
 #include "dma_reply.h"
+#include "dma_marker.h"
 #include "../include/surface.h"
 static NTSTATUS StandardImage(VkbAllocPriv* priv,u32 width,u32 height,D3DDDIFORMAT f){
  u32 dxgi=0;
@@ -486,18 +487,10 @@ static NTSTATUS PresentDdi(HANDLE,DXGKARG_PRESENT* p){
  // VidPn owns flip timing. Never switch scanout while constructing DMA.
  // Mesa flushes rendering before pfnPresentCb for both present models.
  if(!p->Flags.Flip&&!p->Flags.Blt)return STATUS_NOT_SUPPORTED;
- if(!p->pDmaBuffer||p->DmaSize<sizeof(u32))return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
- *static_cast<u32*>(p->pDmaBuffer)=0;
- p->pDmaBuffer=static_cast<PUCHAR>(p->pDmaBuffer)+sizeof(u32);
- return STATUS_SUCCESS;
+ return EmitDmaMarker(p);
 }
 static NTSTATUS RenderDdi(HANDLE,DXGKARG_RENDER* p){
- if(!p)return STATUS_INVALID_PARAMETER;
- if(p->pDmaBuffer&&p->DmaSize>=sizeof(u32)){
-  *(u32*)p->pDmaBuffer=0;
-  p->pDmaBuffer=(PUCHAR)p->pDmaBuffer+sizeof(u32);
- }
- return STATUS_SUCCESS;
+ return EmitDmaMarker(p);
 }
 static NTSTATUS PatchDdi(HANDLE,const DXGKARG_PATCH*){return STATUS_SUCCESS;}
 static NTSTATUS GetScanLineDdi(HANDLE,DXGKARG_GETSCANLINE* p){
