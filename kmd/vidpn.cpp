@@ -177,17 +177,19 @@ static NTSTATUS SelectPrimary(Adapter* a,HANDLE token){
   auto al=Allocation(a,token);
   if(!al||!al->primary||!al->dxgiFormat)return STATUS_INVALID_PARAMETER;
   if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
+  // Retire older flips before blocking on the host. An ISR can queue a
+  // newer address during transfer and the worker must still see it.
+  InterlockedExchangePointer(&a->pendingFlip,nullptr);
   if(!EnsureScanout(a,al))return STATUS_DEVICE_NOT_READY;
   if(a->visible){
    if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;
   }
-  InterlockedExchangePointer(&a->pendingFlip,nullptr);
   SetActivePrimary(a,al);
  }
  return STATUS_SUCCESS;
 }
 static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
- if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
+ if(!h||!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
  InterlockedIncrement(&a->addressCalls);
  if(!p->hAllocation||!a->online)return STATUS_INVALID_PARAMETER;

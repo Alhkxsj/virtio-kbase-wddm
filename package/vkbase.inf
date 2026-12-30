@@ -20,7 +20,7 @@ FeatureScore=F8
 
 [DriverSettings]
 HKR,,UserModeDriverName,0x00010000,"<>","<>","<>","<>"
-HKR,,HardwareInformation.AdapterString,0x00000000,"ARM Mali-G925-Immortalis MC12 (VirtIO Kbase)"
+HKR,,HardwareInformation.AdapterString,0x00000000,%Device%
 HKR,,HardwareInformation.ChipType,0x00000000,"Mali-G925-Immortalis MC12"
 HKR,,HardwareInformation.DacType,0x00000000,"VirtIO-GPU Kbase"
 HKR,,HardwareInformation.BiosString,0x00000000,"MT6991 GZVM"
@@ -63,5 +63,5 @@ vkbase_kmd.sys=1
 
 [Strings]
 Vendor="Alhkxsj"
-Device="VirtIO Kbase Display Adapter"
+Device="ARM Mali-G925-Immortalis MC12 (VirtIO Kbase)"
 Media="Vkbase ARM64"
