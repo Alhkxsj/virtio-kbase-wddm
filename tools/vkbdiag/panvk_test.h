@@ -9,6 +9,8 @@
 #include <string>
 namespace panvk {
 #include "panvk_spv.h"
+#include "panvk_vert_spv.h"
+#include "panvk_frag_spv.h"
 using Gipa=Proc(*)(VkInstance,const char*);
 using Gdpa=Proc(*)(VkDevice,const char*);
 constexpr uint32_t api14=(1u<<22)|(4u<<12);
@@ -20,6 +22,7 @@ struct Probe {
  VkPhysicalDevice gpu{};
  VkDevice device{};
  VkQueue queue{};
+ uint32_t family=0;
  VkCommandPool pool{};
  VkPhysicalDeviceMemoryProperties memory{};
  std::vector<std::function<void()>> cleanup;
@@ -54,8 +57,18 @@ struct Probe {
    if(p.vendorID==0x13b5){gpu=physical;break;}
   }
   if(!gpu||props.apiVersion<api14)throw Failure{"Mali-Vulkan-1.4",-9};
+  auto queryFamilies=VK(GetPhysicalDeviceQueueFamilyProperties);
+  uint32_t families=0;
+  queryFamilies(gpu,&families,nullptr);
+  std::vector<VkQueueFamilyProperties> available(families);
+  if(families)queryFamilies(gpu,&families,available.data());
+  for(family=0;family<families;family++){
+   const auto& entry=available[family];
+   if(entry.queueCount&&(entry.queueFlags&3u)==3u)break;
+  }
+  if(family==families)throw Failure{"graphics-compute-queue",-8};
   float priority=1;
-  VkDeviceQueueCreateInfo q{};q.sType=2;q.queueCount=1;q.pQueuePriorities=&priority;
+  VkDeviceQueueCreateInfo q{};q.sType=2;q.queueFamilyIndex=family;q.queueCount=1;q.pQueuePriorities=&priority;
   VkDeviceCreateInfo dc{};dc.sType=3;dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&q;
   const char* swapchain="VK_KHR_swapchain";
   if(wsi){dc.enabledExtensionCount=1;dc.ppEnabledExtensionNames=&swapchain;}
@@ -63,9 +76,9 @@ struct Probe {
   auto close=VK(DestroyDevice);cleanup.emplace_back([this,close]{close(device,nullptr);});
   VK(GetPhysicalDeviceMemoryProperties)(gpu,&memory);
   deviceProc=fn<Gdpa>("vkGetDeviceProcAddr");
-  VK(GetDeviceQueue)(device,0,0,&queue);
-  if(!queue)throw Failure{"queue-0",-3};
-  VkCommandPoolCreateInfo pc{};pc.sType=39;
+  VK(GetDeviceQueue)(device,family,0,&queue);
+  if(!queue)throw Failure{"device-queue",-3};
+  VkCommandPoolCreateInfo pc{};pc.sType=39;pc.queueFamilyIndex=family;
   check(VK(CreateCommandPool)(device,&pc,nullptr,&pool));
   auto release=VK(DestroyCommandPool);cleanup.emplace_back([this,release]{release(device,pool,nullptr);});
  }
@@ -132,6 +145,37 @@ struct Probe {
    fprintf(stderr,"compute[%u]=%u expected=%u\n",i,data[i],i*3+7);throw Failure{"compute-readback",-1};
   }
  }
+ VkPipeline drawPipeline(VkRenderPass pass){
+  VkPipelineLayoutCreateInfo li{};li.sType=30;
+  VkPipelineLayout layout{};
+  check(VK(CreatePipelineLayout)(device,&li,nullptr,&layout));OWN(PipelineLayout,layout);
+  VkPipelineShaderStageCreateInfo stages[2]{};
+  for(unsigned i=0;i<2;i++){
+   VkShaderModuleCreateInfo si{};si.sType=16;
+   si.codeSize=i?sizeof fragShader:sizeof vertShader;
+   si.pCode=i?fragShader:vertShader;
+   VkShaderModule module{};
+   check(VK(CreateShaderModule)(device,&si,nullptr,&module));OWN(ShaderModule,module);
+   stages[i].sType=18;stages[i].stage=i?16u:1u;stages[i].module=module;stages[i].pName="main";
+  }
+  VkPipelineVertexInputStateCreateInfo vertex{};vertex.sType=19;
+  VkPipelineInputAssemblyStateCreateInfo assembly{};assembly.sType=20;assembly.topology=3;
+  VkViewport viewport{0,0,64,64,0,1};
+  VkRect2D scissor{{16,16},{32,32}};
+  VkPipelineViewportStateCreateInfo views{};views.sType=22;
+  views.viewportCount=views.scissorCount=1;views.pViewports=&viewport;views.pScissors=&scissor;
+  VkPipelineRasterizationStateCreateInfo raster{};raster.sType=23;raster.lineWidth=1;
+  VkPipelineMultisampleStateCreateInfo samples{};samples.sType=24;samples.rasterizationSamples=1;
+  VkPipelineColorBlendAttachmentState color{};color.colorWriteMask=15;
+  VkPipelineColorBlendStateCreateInfo blend{};blend.sType=26;blend.attachmentCount=1;blend.pAttachments=&color;
+  VkGraphicsPipelineCreateInfo ci{};ci.sType=28;ci.stageCount=2;ci.pStages=stages;
+  ci.pVertexInputState=&vertex;ci.pInputAssemblyState=&assembly;ci.pViewportState=&views;
+  ci.pRasterizationState=&raster;ci.pMultisampleState=&samples;ci.pColorBlendState=&blend;
+  ci.layout=layout;ci.renderPass=pass;ci.basePipelineIndex=-1;
+  VkPipeline pipe{};
+  check(VK(CreateGraphicsPipelines)(device,nullptr,1,&ci,nullptr,&pipe));OWN(Pipeline,pipe);
+  return pipe;
+ }
  void render(){
   auto b=buffer(16384,2);memset(b.data,0,16384);
   VkImageCreateInfo ci{};ci.sType=14;ci.imageType=1;ci.format=37;ci.extent={64,64,1};
@@ -150,15 +194,21 @@ struct Probe {
   VkClearValue clear{};for(int i=0;i<4;i++)clear.color.float32[i]=float(i+1)*.25f;
   VkRenderPassBeginInfo info{};info.sType=43;info.renderPass=pass;info.framebuffer=fb;info.renderArea.extent={64,64};
   info.clearValueCount=1;info.pClearValues=&clear;
-  auto cmd=begin();VK(CmdBeginRenderPass)(cmd,&info,0);VK(CmdEndRenderPass)(cmd);
+  auto pipe=drawPipeline(pass);
+  auto cmd=begin();VK(CmdBeginRenderPass)(cmd,&info,0);
+  VK(CmdBindPipeline)(cmd,0,pipe);
+  VK(CmdDraw)(cmd,3,1,0,0);
+  VK(CmdEndRenderPass)(cmd);
   VkImageMemoryBarrier barrier{};barrier.sType=45;barrier.srcAccessMask=0x100;barrier.dstAccessMask=0x800;
   barrier.oldLayout=2;barrier.newLayout=6;barrier.image=img;barrier.subresourceRange=vi.subresourceRange;
   barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=UINT32_MAX;
   VK(CmdPipelineBarrier)(cmd,0x400,0x1000,0,0,nullptr,0,nullptr,1,&barrier);
   VkBufferImageCopy copy{};copy.imageSubresource={1,0,0,1};copy.imageExtent=ci.extent;
   VK(CmdCopyImageToBuffer)(cmd,img,6,b.handle,1,&copy);submit(cmd,0x1000,0x1000);
-  const int rgba[]={64,128,191,255};
+  const int background[]={64,128,191,255},foreground[]={223,32,128,255};
   for(int i=0;i<16384;i++){
+   const int x=i/4%64,y=i/256;
+   const int* rgba=x>=16&&x<48&&y>=16&&y<48?foreground:background;
    int v=static_cast<uint8_t*>(b.data)[i];
    if(v<rgba[i%4]-1||v>rgba[i%4]+1){
     fprintf(stderr,"pixel[%d].%d=%d expected=%d\n",i/4,i%4,v,rgba[i%4]);throw Failure{"render-readback",-1};

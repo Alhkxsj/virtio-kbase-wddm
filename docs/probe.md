@@ -36,3 +36,23 @@ alpha, hotspot, hide/show, screen edges and a device restart. Remove the value
 and restart the adapter to revert. Cursor diagnostics refuse to move a live pointer.
 GetScanLine estimates the advertised 60 Hz raster from interrupt time, including
 30 blank lines. It does not measure host panel timing or generate a VSync interrupt.
+
+### Live PanVK check
+
+On a Linux Mali host with Vulkan 1.4 and the Khronos validation layer, run
+from the repository root on a test system.
+
+```sh
+g++ -std=c++17 -Wall -Wextra -Werror tests/panvk_live.cpp -l:libvulkan.so.1 -o /tmp/panvk-live
+VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation timeout 180 /tmp/panvk-live 1000
+```
+
+Each round recreates the instance and device, verifies 256 compute results,
+then draws a triangle with a 32×32 scissor into a 64×64 RGBA target.
+Readback checks every channel inside and outside the scissor. The Windows
+`--panvk-test` path uses the same workloads. The Linux run does not exercise
+the Windows miniport, swapchain or virtual transport.
+
+Regenerate the graphics shaders from `tools/vkbdiag` with
+`glslangValidator -V panvk.vert --vn vertShader -o panvk_vert_spv.h`
+and `glslangValidator -V panvk.frag --vn fragShader -o panvk_frag_spv.h`.

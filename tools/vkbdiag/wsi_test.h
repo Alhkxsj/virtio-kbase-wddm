@@ -46,8 +46,8 @@ inline int wsiTest(const char* path){
   p.check(WSI(CreateWin32SurfaceKHR,VkInstance,const WinInfo*,Alloc,Surface*)(p.instance,&win,nullptr,&surface));
   p.cleanup.emplace_back([&p,surface,destroySurface]{destroySurface(p.instance,surface,nullptr);});
   U supported=0;
-  p.check(WSI(GetPhysicalDeviceSurfaceSupportKHR,VkPhysicalDevice,U,Surface,U*)(p.gpu,0,surface,&supported));
-  if(!supported)throw Failure{"queue-0-present",-8};
+  p.check(WSI(GetPhysicalDeviceSurfaceSupportKHR,VkPhysicalDevice,U,Surface,U*)(p.gpu,p.family,surface,&supported));
+  if(!supported)throw Failure{"queue-present",-8};
   Caps caps{};
   p.check(WSI(GetPhysicalDeviceSurfaceCapabilitiesKHR,VkPhysicalDevice,Surface,Caps*)(p.gpu,surface,&caps));
   if(!(caps.usage&2)||!caps.alpha)throw Failure{"transfer-dst",-11};
@@ -60,7 +60,11 @@ inline int wsiTest(const char* path){
   Format fmt=available.front();
   for(auto f:available)if(f.format==44)fmt=f;
   auto extent=caps.current;
-  if(extent.width==UINT32_MAX)extent={320,240};
+  if(extent.width==UINT32_MAX){
+   auto limit=[](U n,U lo,U hi){return n<lo?lo:n>hi?hi:n;};
+   extent={limit(320,caps.minExtent.width,caps.maxExtent.width),
+           limit(240,caps.minExtent.height,caps.maxExtent.height)};
+  }
   if(!extent.width||!extent.height)throw Failure{"extent",-3};
   U images=caps.minimum;
   if(images<2&&caps.maximum!=1)images=2;
@@ -83,7 +87,10 @@ inline int wsiTest(const char* path){
    p.cleanup.emplace_back([&p,sem,destroySem]{destroySem(p.device,sem,nullptr);});
    return sem;
   };
-  auto acquired=semaphore(),ready=semaphore();
+  auto acquired=semaphore();
+  // A present wait belongs to its swapchain image until that image is reacquired.
+  std::vector<VkSemaphore> readyByImage(count);
+  for(auto& signal:readyByImage)signal=semaphore();
   auto idle=p.fn<PFN_vkQueueWaitIdle>("vkQueueWaitIdle");
   auto present=WSI(QueuePresentKHR,VkQueue,const PresentInfo*);
   for(;presents<3;++presents){
@@ -93,6 +100,7 @@ inline int wsiTest(const char* path){
       p.device,chain,5000000000ull,acquired,nullptr,&index);
    if(result!=1000001003)p.check(result);
    if(index>=count)throw Failure{"image-index",-3};
+   auto ready=readyByImage[index];
    auto cmd=p.begin();
    auto barrier=p.fn<PFN_vkCmdPipelineBarrier>("vkCmdPipelineBarrier");
    constexpr U transfer=0x1000,write=0x1000,dst=7,presentLayout=1000001002;
