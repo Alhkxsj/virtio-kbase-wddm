@@ -1,6 +1,7 @@
 #include "vkb.h"
 #include "dma_reply.h"
 #include "dma_marker.h"
+#include "residency.h"
 #include "../include/surface.h"
 static NTSTATUS StandardImage(VkbAllocPriv* priv,u32 width,u32 height,D3DDDIFORMAT f){
  u32 dxgi=0;
@@ -176,9 +177,13 @@ NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
   return STATUS_SUCCESS;
  }
  u64 off=n.PhysicalAddress.SegmentOffset;
- if(n.PhysicalAddress.SegmentId!=2||off%PAGE_SIZE||off>ArenaBytes(a)||al->size>ArenaBytes(a)-off)return STATUS_SUCCESS;
+ if(!ArenaRange(n.PhysicalAddress.SegmentId,off,al->size,ArenaBytes(a),PAGE_SIZE)){
+  // Do not expose the old VA after a failed relocation.
+  if(al->resId)Unbind(al);
+  return STATUS_SUCCESS;
+ }
  if(al->resId&&al->arenaOff==off+kArenaBase)return STATUS_SUCCESS;
- if(al->resId)Unbind(al);
+ if(al->resId&&!Unbind(al))return STATUS_SUCCESS;
  // NotifyResidency failure triggers fatal 0x10E(0xB) in dxgmms2; leave resId=0
  // so QueryBo fails cleanly in userspace instead of crashing the OS.
  Bind(al,kArenaBase+off);
@@ -186,6 +191,7 @@ NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
 }
 static void FreeAlloc(Adapter*a,VkbAlloc*al){
  if(!al)return;
+ InterlockedCompareExchangePointer(&a->pendingFlip,nullptr,al->token);
  if(a->activePrimary==al){
   if(a->online&&!a->fault)ApplyScanout(a,nullptr,false);
   SetActivePrimary(a,nullptr);
@@ -197,6 +203,7 @@ static void FreeAlloc(Adapter*a,VkbAlloc*al){
    auto o=CONTAINING_RECORD(ol,VkbOpenAlloc,link);
    ol=ol->Flink;
    if(o->alloc!=al)continue;
+   InterlockedCompareExchangePointer(&a->pendingFlip,nullptr,o->token);
    if(!detached&&o->attached&&dev->ctxReady&&a->online&&!a->fault&&al->resId){Resource(dev,0x203,al->resId);detached=true;}
    // Query-only opens have no corresponding DxgkDdiCloseAllocation.
    if(o->queryOnly){RemoveEntryList(&o->link);ExFreePool(o);}
@@ -318,6 +325,7 @@ static VkbAlloc* Lookup(Adapter*a,D3DKMT_HANDLE h){
  return found;
 }
 static void ReleaseOpen(VkbOpenAlloc*o){
+ InterlockedCompareExchangePointer(&o->dev->a->pendingFlip,nullptr,o->token);
  RemoveEntryList(&o->link);
  if(o->attached&&o->alloc&&o->dev->ctxReady&&o->dev->a->online&&!o->dev->a->fault){
   bool last=true;
@@ -412,13 +420,14 @@ NTSTATUS QueryBo(VkbDevice*d,VkbBoQueryPkt*p){
  for(auto l=d->opens.Flink;l!=&d->opens;l=l->Flink){
   auto o=CONTAINING_RECORD(l,VkbOpenAlloc,link);
   if(o->alloc&&matches(o->alloc)){
-   if(o->alloc->ownerDev!=d&&o->alloc->resId&&!Attach(o))return STATUS_IO_DEVICE_ERROR;
+   if(!QueryReady(*o->alloc,d))return STATUS_DEVICE_NOT_READY;
+   if(o->alloc->ownerDev!=d&&!Attach(o))return STATUS_IO_DEVICE_ERROR;
    report(o->alloc,o->attached?o->gpuVa:o->alloc->gpuVa);return STATUS_SUCCESS;}
  }
  for(auto l=d->a->allocations.Flink;l!=&d->a->allocations;l=l->Flink){
   auto al=CONTAINING_RECORD(l,VkbAlloc,link);
   if(al->ownerDev==d&&al->ownerCtx==d->ctxId&&matches(al)){
-   if(!al->resId||!al->gpuVa)return STATUS_DEVICE_NOT_READY;
+   if(!QueryReady(*al,d))return STATUS_DEVICE_NOT_READY;
    report(al,al->gpuVa);return STATUS_SUCCESS;
   }
  }
