@@ -38,7 +38,7 @@ static bool ScanoutBind(Adapter*a,u32 boId,u32 resId,u32 w,u32 h,u32 stride,u32 
  KeMemoryBarrier();
  return shared->seq==a->seq&&rsp->ret==0;
 }
-bool CreateDmaHeapScanout(Adapter*a,VkbAlloc* al){
+static bool AllocateScanout(Adapter*a,VkbAlloc* al){
  if(!a->online||a->fault||!al||!al->width||!al->height||!al->stride)return false;
  u64 bytes=u64(al->stride)*u64(al->height);
  bytes=(bytes+PAGE_SIZE-1)&~u64(PAGE_SIZE-1);
@@ -54,22 +54,33 @@ bool CreateDmaHeapScanout(Adapter*a,VkbAlloc* al){
   BoFree(a,boId);return false;
  }
  al->hostBoId=boId;al->resId=resId;al->gpuVa=gpuVa;al->size=bytes;
- a->info.scanoutVa=gpuVa;WriteUInt32NoFence(&a->info.scanoutResId,resId);
  return true;
 }
-void DestroyDmaHeapScanout(Adapter*a,VkbAlloc* al){
- if(!al)return;
+bool CreateDmaHeapScanout(Adapter*a,VkbAlloc* al){
+ if(!AllocateScanout(a,al))return false;
+ a->info.scanoutVa=al->gpuVa;WriteUInt32NoFence(&a->info.scanoutResId,al->resId);
+ return true;
+}
+bool DestroyDmaHeapScanout(Adapter*a,VkbAlloc* al){
+ if(!al)return true;
+ bool ok=true;
+ if(al->resId&&ReadUInt32NoFence(&a->info.scanoutResId)==al->resId){
+  WriteUInt32NoFence(&a->info.scanoutResId,0);
+  a->info.scanoutVa=0;
+ }
  if(a->activePrimary==al){
-  if(a->online&&!a->fault)ApplyScanout(a,nullptr,false);
+  if(a->online&&!a->fault)ok=ApplyScanout(a,nullptr,false);
   SetActivePrimary(a,nullptr);
  }
  if(a->online&&!a->fault){
   if(al->resId){
-   Pair unref{{0x102,0,0,1},al->resId,0};Transfer(a,&unref,sizeof unref,0x1100);
+   Pair unref{{0x102,0,0,1},al->resId,0};
+   if(!Transfer(a,&unref,sizeof unref,0x1100))ok=false;
   }
-  if(al->hostBoId)BoFree(a,al->hostBoId);
+  if(al->hostBoId&&!BoFree(a,al->hostBoId))ok=false;
  }
  al->resId=0;al->hostBoId=0;al->gpuVa=0;
+ return ok;
 }
 bool FlushScanout(Adapter*a,u32 resId,u32 x,u32 y,u32 w,u32 h){
  if(!a->online||a->fault||!resId||!w||!h)return false;
@@ -104,36 +115,10 @@ bool ApplyScanout(Adapter*a,const VkbAlloc* al,bool visible){
  if(!visible)return ApplyScanoutRaw(a,0,0,0,0,0,false);
  return ApplyScanoutRaw(a,al->resId,al->width,al->height,al->stride,al->format,true);
 }
+#include "scanout_sequence.h"
+bool SetScanoutVisibility(Adapter*a,bool visible){return ChangeVisibility(a,visible);}
 bool RunScanoutTest(Adapter*a,u32 count,u32* completed,u64* lastVa,u32* lastRes){
- if(!count||count>500||!a->online||a->fault)return false;
- // Test scanouts never replace the selected VidPn primary or its cached ID.
- const VkbAlloc* saved=a->activePrimary;
- u32 done=0;u64 va=0;u32 res=0;
- bool ok=true;
- for(u32 i=0;i<count;i++){
-  bool alt=(i&1)!=0;
-  VkbAlloc tmp{};
-  tmp.primary=true;
-  tmp.width=alt?1024u:a->dispW;
-  tmp.height=alt?768u:a->dispH;
-  tmp.stride=tmp.width*4u;
-  tmp.format=kFmtB8G8R8X8;
-  tmp.fourcc=kFourccXrgb8888;
-  if(!CreateDmaHeapScanout(a,&tmp)){ok=false;break;}
-  va=tmp.gpuVa;res=tmp.resId;
-  bool step=ApplyScanout(a,&tmp,true);
-  ApplyScanout(a,nullptr,false);
-  DestroyDmaHeapScanout(a,&tmp);
-  if(!step){ok=false;break;}
-  done++;
- }
- if(saved&&a->visible&&a->online&&!a->fault){
-  if(!ApplyScanout(a,saved,true))ok=false;
- }
- if(completed)*completed=done;
- if(lastVa)*lastVa=va;
- if(lastRes)*lastRes=res;
- return ok;
+ return TestScanoutSequence(a,count,completed,lastVa,lastRes);
 }
 bool RunCursorTest(Adapter*a,u32 count,u32* completed){
  if(!count||count>50000||!a->online||a->fault)return false;

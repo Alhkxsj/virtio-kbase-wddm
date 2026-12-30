@@ -129,12 +129,7 @@ static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p
  if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
  AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
  DeviceLock guard(a);
- a->visible=p->Visible!=FALSE;
- if(a->online&&!a->fault&&a->activePrimary){
-  if(a->visible&&!EnsureScanout(a,a->activePrimary))return STATUS_IO_DEVICE_ERROR;
-  if(!ApplyScanout(a,a->activePrimary,a->visible))return STATUS_IO_DEVICE_ERROR;
- }
- return STATUS_SUCCESS;
+ return SetScanoutVisibility(a,p->Visible!=FALSE)?STATUS_SUCCESS:STATUS_IO_DEVICE_ERROR;
 }
 static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
