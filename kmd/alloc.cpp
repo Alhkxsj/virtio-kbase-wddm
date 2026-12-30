@@ -285,7 +285,8 @@ static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION*p){
   info.HintedBank.Value=0;
   info.AllocationPriority=al->primary?D3DDDI_ALLOCATIONPRIORITY_MAXIMUM:D3DDDI_ALLOCATIONPRIORITY_NORMAL;
   info.Flags.Value=0;info.Flags.CpuVisible=!al->primary&&al->kind!=VKB_ALLOC_SHARED_DMAHEAP;
-  info.Flags.AccessedPhysically=arena;
+  // VidPn needs a segment address for flip completion, even for imported DMA surfaces.
+  info.Flags.AccessedPhysically=arena||al->primary;
   info.Flags.ExplicitResidencyNotification=arena;
  }
  if(i==p->NumAllocations)return STATUS_SUCCESS;
