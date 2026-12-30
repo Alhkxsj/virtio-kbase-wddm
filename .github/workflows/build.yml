@@ -19,18 +19,7 @@ jobs:
           repository: Alhkxsj/virtio-kbase
           ref: 143420888e49f98ba8b0ed1977c48466ccc2b8f8
           path: host
-      - run: g++ -std=c++17 -DHOST_CHECK -Ihost/include tests/abi_layout.cpp -o abi && ./abi
-      - run: g++ -std=c++17 -Wall -Werror tests/umd_layout.cpp -o layout && ./layout
-      - run: g++ -std=c++17 -Ihost/include tests/umd_wire.cpp -o wire && ./wire
-      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/panvk_host.cpp -o panvk && ./panvk
-      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/pinned_mode.cpp -o pinned && ./pinned
-      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/scanout_sequence.cpp -o scanout && ./scanout
-      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/dma_reply.cpp -o dma && ./dma
-      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/dma_marker.cpp -o marker && ./marker
-      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/display_math.cpp -o display && ./display
-      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/residency.cpp -o residency && ./residency
-      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/fence_queue.cpp -o fences && ./fences
-      - run: cc -std=c11 -Wall -Werror tests/abi_c.c -o abi-c && ./abi-c
+      - run: ./ci/test-linux.sh host
   build-wddm-arm64:
     runs-on: windows-2025
     steps:

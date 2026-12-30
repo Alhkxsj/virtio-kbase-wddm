@@ -170,7 +170,7 @@ static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p
  InterlockedIncrement(p->Visible?&a->showCalls:&a->hideCalls);
  return SetScanoutVisibility(a,p->Visible!=FALSE)?STATUS_SUCCESS:STATUS_IO_DEVICE_ERROR;
 }
-static NTSTATUS SelectPrimary(Adapter* a,HANDLE token){
+static NTSTATUS SelectPrimary(Adapter* a,HANDLE token,LONGLONG address=0){
  AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
  {
   DeviceLock guard(a);
@@ -179,12 +179,12 @@ static NTSTATUS SelectPrimary(Adapter* a,HANDLE token){
   if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
   // Retire older flips before blocking on the host. An ISR can queue a
   // newer address during transfer and the worker must still see it.
-  InterlockedExchangePointer(&a->pendingFlip,nullptr);
+  a->flips.clear();
   if(!EnsureScanout(a,al))return STATUS_DEVICE_NOT_READY;
   if(a->visible){
    if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;
   }
-  SetActivePrimary(a,al);
+  SetActivePrimary(a,al,address);
  }
  return STATUS_SUCCESS;
 }
@@ -194,10 +194,9 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  InterlockedIncrement(&a->addressCalls);
  if(!p->hAllocation||!a->online)return STATUS_INVALID_PARAMETER;
  if(KeGetCurrentIrql()!=PASSIVE_LEVEL){
-  SignalFlip(a,p->hAllocation);
-  return STATUS_SUCCESS;
+  return SignalFlip(a,p->hAllocation,p->PrimaryAddress.QuadPart)?STATUS_SUCCESS:STATUS_INSUFFICIENT_RESOURCES;
  }
- return SelectPrimary(a,p->hAllocation);
+ return SelectPrimary(a,p->hAllocation,p->PrimaryAddress.QuadPart);
 }
 static NTSTATUS CtrlIrq(HANDLE h,DXGK_INTERRUPT_TYPE type,BOOLEAN enable){
  auto* a=(Adapter*)h;

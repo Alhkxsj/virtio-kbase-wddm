@@ -150,6 +150,8 @@ static BOOLEAN NotifyVsyncRoutine(PVOID param){
   InterlockedIncrement(&a->vsyncCalls);
   d.InterruptType=DXGK_INTERRUPT_CRTC_VSYNC;
   d.CrtcVsync.VidPnTargetId=0;
+  d.CrtcVsync.PhysicalAddress.QuadPart=InterlockedCompareExchange64(&a->displayAddress,0,0);
+  if(d.CrtcVsync.PhysicalAddress.QuadPart)InterlockedIncrement(&a->addressedVsync);
   a->dx.DxgkCbNotifyInterrupt(a->dx.DeviceHandle,&d);
   a->dx.DxgkCbQueueDpc(a->dx.DeviceHandle);
  }
@@ -162,14 +164,16 @@ static void NotifyVsync(Adapter*a){
  }
 }
 static void ApplyPendingFlip(Adapter* a){
- if(!InterlockedCompareExchangePointer(&a->pendingFlip,nullptr,nullptr))return;
+ if(!InterlockedCompareExchangePointer(&a->flips.pending,nullptr,nullptr))return;
  DeviceLock guard(a);
  if(!a->online||a->fault)return;
  // Serialize dequeue with passive flips so an older token cannot win.
- auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
- if(!token)return;
+ HANDLE token;LONGLONG address;
+ if(!a->flips.take(token,address))return;
+ // Closed allocations have unique, non-reused tokens, never pool pointers.
  auto al=Allocation(a,token);
- if(EnsureScanout(a,al)&&(!a->visible||ApplyScanout(a,al,true)))SetActivePrimary(a,al);
+ if(!al)return;
+ if(EnsureScanout(a,al)&&(!a->visible||ApplyScanout(a,al,true)))SetActivePrimary(a,al,address);
  else ++a->failedFlips;
 }
 static KSTART_ROUTINE WorkerMain;
@@ -223,9 +227,10 @@ void StopWorker(Adapter*a){
  ObDereferenceObject(a->workerObj);
  a->workerObj=nullptr;
 }
-void SignalFlip(Adapter*a,HANDLE id){
- InterlockedExchangePointer(&a->pendingFlip,id);
+bool SignalFlip(Adapter*a,HANDLE id,LONGLONG address){
+ if(!a->flips.publish(id,address))return false;
  WakeDisplayWorker(a);
+ return true;
 }
 void WakeDisplayWorker(Adapter*a){
  KIRQL irql=KeGetCurrentIrql();

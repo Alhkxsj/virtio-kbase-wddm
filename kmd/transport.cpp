@@ -68,7 +68,7 @@ void Shutdown(Adapter*a){
  for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
  for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}
  a->cursorId=0;a->cursorVisible=a->cursorReady=false;
- a->common=nullptr;a->context=a->blob=false;SetActivePrimary(a,nullptr);InterlockedExchangePointer(&a->pendingFlip,nullptr);a->flipPending=0;
+ a->common=nullptr;a->context=a->blob=false;SetActivePrimary(a,nullptr);a->flips.clear();a->flipPending=0;
 }
 void Drain(Adapter*a,Queue&q){
  if(!q.data||InterlockedCompareExchange(&q.active,2,1)!=1)return;

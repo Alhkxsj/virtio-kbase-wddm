@@ -191,7 +191,6 @@ NTSTATUS Residency(Adapter*a,DXGKARG_BUILDPAGINGBUFFER*p){
 }
 static void FreeAlloc(Adapter*a,VkbAlloc*al){
  if(!al)return;
- InterlockedCompareExchangePointer(&a->pendingFlip,nullptr,al->token);
  if(a->activePrimary==al){
   a->freedPrimary=al->resId;
   if(a->online&&!a->fault)ApplyScanout(a,nullptr,false);
@@ -204,7 +203,6 @@ static void FreeAlloc(Adapter*a,VkbAlloc*al){
    auto o=CONTAINING_RECORD(ol,VkbOpenAlloc,link);
    ol=ol->Flink;
    if(o->alloc!=al)continue;
-   InterlockedCompareExchangePointer(&a->pendingFlip,nullptr,o->token);
    if(!detached&&o->attached&&dev->ctxReady&&a->online&&!a->fault&&al->resId){Resource(dev,0x203,al->resId);detached=true;}
    // Query-only opens have no corresponding DxgkDdiCloseAllocation.
    if(o->queryOnly){RemoveEntryList(&o->link);ExFreePool(o);}
@@ -278,6 +276,7 @@ static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION*p){
   }
   if((!d&&al->primary&&!CreateDmaHeapScanout(a,al))||
      (al->kind==VKB_ALLOC_SHARED_DMAHEAP&&!Bind(al,0))){FreeAlloc(a,al);break;}
+  if(al->primary){if(d)++a->clientPrimaries;else ++a->standardPrimaries;}
   bool arena=priv.kind==VKB_ALLOC_ARENA_BO;
   info.hAllocation=al->token=NewToken();info.Size=al->size;info.Alignment=PAGE_SIZE;
   info.SupportedReadSegmentSet=info.SupportedWriteSegmentSet=arena?2:1;
@@ -326,7 +325,6 @@ static VkbAlloc* Lookup(Adapter*a,D3DKMT_HANDLE h){
  return found;
 }
 static void ReleaseOpen(VkbOpenAlloc*o){
- InterlockedCompareExchangePointer(&o->dev->a->pendingFlip,nullptr,o->token);
  RemoveEntryList(&o->link);
  if(o->attached&&o->alloc&&o->dev->ctxReady&&o->dev->a->online&&!o->dev->a->fault){
   bool last=true;

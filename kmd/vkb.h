@@ -7,6 +7,7 @@ extern "C" {
 #pragma intrinsic(_InterlockedExchange, _InterlockedCompareExchange, _InterlockedIncrement)
 #include "../include/vkb_abi.h"
 #include "display_math.h"
+#include "flip_mailbox.h"
 #include "fence_queue.h"
 using namespace wire;
 struct Region { PHYSICAL_ADDRESS pa; ULONG size; PUCHAR va; };
@@ -75,8 +76,11 @@ struct Adapter {
  // Sample under DeviceLock on diagnostic requests, never write the registry from DIRQL.
  volatile LONG addressCalls,vsyncCalls;
  volatile LONG commits,commitPrimaries,showCalls,hideCalls;
+ ULONG standardPrimaries,clientPrimaries;
  ULONG selections,freedPrimary,stops,failedFlips;
- PVOID volatile pendingFlip;
+ FlipMailbox flips;
+ volatile LONG64 displayAddress;
+ volatile LONG addressedVsync;
  volatile LONG flipPending,workerStop,vsyncEnabled;
  KEVENT flipEvent,workerExited;
  PVOID workerObj;
@@ -86,7 +90,8 @@ struct Adapter {
  KEVENT fenceIdle;
 };
 // DeviceLock protects the pointer. TDR diagnostics read only the cached ID.
-inline void SetActivePrimary(Adapter* a,VkbAlloc* al){
+inline void SetActivePrimary(Adapter* a,VkbAlloc* al,LONGLONG address=0){
+ InterlockedExchange64(&a->displayAddress,al?address:0);
  if(al)++a->selections;
  a->activePrimary=al;
  WriteUInt32NoFence(&a->info.activePrimaryResId,al?al->resId:0);
@@ -118,7 +123,7 @@ void InstallCursor(DRIVER_INITIALIZATION_DATA&);
 bool RunCursorTest(Adapter*,u32 count,u32* completed);
 NTSTATUS StartWorker(Adapter*);
 void StopWorker(Adapter*);
-void SignalFlip(Adapter*,HANDLE);
+bool SignalFlip(Adapter*,HANDLE,LONGLONG);
 void WakeDisplayWorker(Adapter*);
 void InstallVidpn(DRIVER_INITIALIZATION_DATA&);
 void InstallAdapter(DRIVER_INITIALIZATION_DATA&);

@@ -25,6 +25,9 @@ static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
   TraceReg(L"TraceSelections",a->selections);
   TraceReg(L"TraceFreedPrimary",a->freedPrimary);
   TraceReg(L"TraceFailedFlips",a->failedFlips);
+  TraceReg(L"TraceStandardPrimaries",a->standardPrimaries);
+  TraceReg(L"TraceClientPrimaries",a->clientPrimaries);
+  TraceReg(L"TraceAddressedVsync",ReadNoFence(&a->addressedVsync));
   TraceReg(L"TraceVsync",ReadNoFence(&a->vsyncCalls));
   TraceReg(L"TraceVsyncEnabled",ReadNoFence(&a->vsyncEnabled));
   TraceReg(L"TraceLastResource",ReadNoFence(&a->nextResId));
