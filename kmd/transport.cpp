@@ -84,7 +84,8 @@ void Drain(Adapter*a,Queue&q){
 }
 // Interrupt time is in 100 ns units. A 1 ms wait can take a full timer tick.
 static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout){
- const u64 deadline=KeQueryInterruptTime()+timeout;
+ const u64 start=KeQueryInterruptTime();
+ bool notifiedAgain=false;
  LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
  do{
   if(!a->online)Drain(a,q);
@@ -94,8 +95,18 @@ static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout){
    st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&zero);
   }
   if(st==STATUS_SUCCESS)return true;
- }while(KeQueryInterruptTime()<deadline);
- return false;
+  const u64 elapsed=KeQueryInterruptTime()-start;
+  if(elapsed>=timeout)return false;
+  // A virtio notification is only a hint. Ring the doorbell once more
+  // without republishing the descriptor, changing avail or extending the wait.
+  if(!notifiedAgain && &q==&a->q[0] && elapsed>=10000000ULL &&
+     ReadNoFence(&a->online) && !ReadNoFence(&a->fault) &&
+     ReadNoFence(&q.active)==1){
+   notifiedAgain=true;
+   InterlockedIncrement(&a->controlRekicks);
+   Write16(a->notify+q.notify,0);
+  }
+ }while(true);
 }
 bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
  auto& q=a->q[0];if(a->fault||!q.data||!req||bytes<sizeof(Header)||bytes>4096)return false;

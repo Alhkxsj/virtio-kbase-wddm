@@ -15,6 +15,7 @@ static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
  if(h.op==VKB_ESC_QUERY_INFO){
   TraceReg(L"TraceOnline",ReadNoFence(&a->online));
   TraceReg(L"TraceFault",ReadNoFence(&a->fault));
+  TraceReg(L"TraceControlRekicks",ReadNoFence(&a->controlRekicks));
   TraceReg(L"TraceStops",a->stops);
   TraceReg(L"TraceVisible",a->visible?1u:0u);
   TraceReg(L"TraceCommits",ReadNoFence(&a->commits));
