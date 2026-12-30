@@ -91,7 +91,13 @@ void APIENTRY openResource(H h,const D3D10DDIARG_OPENRESOURCE* p,R r,D3D10DDI_HR
       DXGI_FORMAT(q.dxgiFormat),{},q.resId,q.primary!=0};
 }
 void APIENTRY map(H h,R r,UINT sub,D3D10_DDI_MAP mode,UINT flags,D3D10DDI_MAPPED_SUBRESOURCE* out){
- auto& d=dev(h);auto& x=res(r);*out={};
+ auto& d=dev(h);
+ if(!out)return d.fail(E_INVALIDARG);
+ *out={};
+ if(!r.pDrvPrivate)return d.fail(E_INVALIDARG);
+ auto& x=res(r);
+ if(mode!=D3D10_DDI_MAP_READ&&mode!=D3D10_DDI_MAP_WRITE&&mode!=D3D10_DDI_MAP_READWRITE&&
+    mode!=D3D10_DDI_MAP_WRITE_DISCARD&&mode!=D3D10_DDI_MAP_WRITE_NOOVERWRITE)return d.fail(E_INVALIDARG);
  if(!x.id||sub||x.mapped)return d.fail(E_INVALIDARG);
  if(x.shared||flags)
   return d.fail(E_NOTIMPL);
@@ -102,7 +108,9 @@ void APIENTRY map(H h,R r,UINT sub,D3D10_DDI_MAP mode,UINT flags,D3D10DDI_MAPPED
  if(FAILED(hr))return d.fail(hr);
  x.mapped=true;
  if(!l.pData){D3DDDICB_UNLOCK u{};u.NumAllocations=1;u.phAllocations=&x.id;
-  d.cb->pfnUnlockCb(d.rt,&u);x.mapped=false;return d.fail(E_FAIL);}
+  const HRESULT unlocked=d.cb->pfnUnlockCb(d.rt,&u);
+  x.mapped=FAILED(unlocked);
+  return d.fail(x.mapped?unlocked:E_FAIL);}
  if(mode!=D3D10_DDI_MAP_READ)x.dirty={0,0,0,LONG(x.width),LONG(x.height),1};
  out->pData=l.pData;out->RowPitch=x.pitch;out->DepthPitch=x.depth;
 }
@@ -117,11 +125,11 @@ void APIENTRY unmap(H h,R r,UINT sub){
 void APIENTRY destroy(H h,R r){
  auto& d=dev(h);auto& x=res(r);
  if(!x.id)return;
- if(x.mapped)unmap(h,r,0);
+ if(x.mapped){unmap(h,r,0);if(x.mapped)return;}
  D3DDDICB_DEALLOCATE a{};a.hResource=x.rt;
  if(!a.hResource){a.NumAllocations=1;a.HandleList=&x.id;}
  HRESULT hr=d.cb->pfnDeallocateCb(d.rt,&a);
- if(FAILED(hr))d.fail(hr);
+ if(FAILED(hr))return d.fail(hr);
  x={};
 }
 #include "present.h"

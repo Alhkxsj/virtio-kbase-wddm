@@ -23,7 +23,8 @@ inline bool test(HMODULE dll){
  ok=ok&&SUCCEEDED(f.pfnGetCaps(a.hAdapter,&c))&&!caps.Caps;
  D3DDDI_DEVICECALLBACKS cb{};
  struct Mock {
-  bool group,queue,bo,stale;
+  bool group,queue,bo,stale,nullMap,failUnlock;
+  HRESULT expectedError;
   UINT presents,lastSrc,lastDst;HANDLE handles[6];
   UINT allocated,locked,polls;
   HANDLE ctx;
@@ -84,9 +85,10 @@ inline bool test(HMODULE dll){
  };
  cb.pfnLockCb=[](HANDLE,D3DDDICB_LOCK* p)->HRESULT{
   if(!p->hAllocation||p->hAllocation>2)return E_FAIL;
-  p->pData=mck.pixels[p->hAllocation-1];++mck.locked;return S_OK;
+  p->pData=mck.nullMap?nullptr:mck.pixels[p->hAllocation-1];++mck.locked;return S_OK;
  };
  cb.pfnUnlockCb=[](HANDLE,const D3DDDICB_UNLOCK*)->HRESULT{
+  if(mck.failUnlock)return E_ACCESSDENIED;
   if(!mck.locked)return E_FAIL;
   --mck.locked;return S_OK;
  };
@@ -105,7 +107,10 @@ inline bool test(HMODULE dll){
   ++mck.presents;mck.lastSrc=p->hSrcAllocation;mck.lastDst=p->hDstAllocation;return S_OK;
  };
  D3D11DDI_CORELAYER_DEVICECALLBACKS core{};
- core.pfnSetErrorCb=[](D3D10DDI_HRTCORELAYER h,HRESULT){*static_cast<bool*>(h.handle)=false;};
+ core.pfnSetErrorCb=[](D3D10DDI_HRTCORELAYER h,HRESULT error){
+  if(FAILED(error)&&error==mck.expectedError){mck.expectedError=S_OK;return;}
+  *static_cast<bool*>(h.handle)=false;
+ };
  for(UINT64 version:v){
   D3D10DDIARG_CALCPRIVATEDEVICESIZE size{};
   size.Interface=UINT(version>>32);
@@ -159,6 +164,16 @@ inline bool test(HMODULE dll){
    t.pfnResourceMap(h,dst,0,D3D10_DDI_MAP_READ,0,&mapped);
    bool pixels=mapped.pData&&mapped.RowPitch==64&&mapped.DepthPitch==1024;
    for(UINT i=0;pixels&&i<256;i++)pixels=!memcmp(static_cast<BYTE*>(mapped.pData)+4*i,"\0\0\xff\xff",4);
+   t.pfnResourceUnmap(h,dst,0);
+   mck.nullMap=true;mck.failUnlock=true;mck.expectedError=E_ACCESSDENIED;
+   t.pfnResourceMap(h,dst,0,D3D10_DDI_MAP_READ,0,&mapped);
+   pixels=pixels&&!mapped.pData&&!mapped.RowPitch&&!mapped.DepthPitch&&
+          mck.expectedError==S_OK&&mck.locked==1;
+   mck.nullMap=false;mck.failUnlock=false;
+   t.pfnResourceUnmap(h,dst,0);
+   pixels=pixels&&!mck.locked;
+   t.pfnResourceMap(h,dst,0,D3D10_DDI_MAP_READ,0,&mapped);
+   pixels=pixels&&mapped.pData&&mck.locked==1;
    t.pfnResourceUnmap(h,dst,0);
    if constexpr(newer)t.pfnFlush(h,0);else t.pfnFlush(h);
    DXGI_DDI_ARG_PRESENT present{};present.hDevice=UINT_PTR(h.pDrvPrivate);present.hSurfaceToPresent=UINT_PTR(scan.pDrvPrivate);

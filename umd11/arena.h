@@ -15,7 +15,7 @@ void dirty(Resource& r,Box b){
 struct Access {
  H h;R r;D3D10DDI_MAPPED_SUBRESOURCE m{};
  Access(H device,R resource,D3D10_DDI_MAP mode):h(device),r(resource){auto before=res(r).dirty;map(h,r,0,mode,0,&m);res(r).dirty=before;}
- ~Access(){if(res(r).mapped)unmap(h,r,0);}
+ ~Access(){if(m.pData)unmap(h,r,0);}
  BYTE* row(UINT x,UINT y){return static_cast<BYTE*>(m.pData)+y*m.RowPitch+x*res(r).unit;}
 };
 void clearRects(H h,D3D10DDI_HRENDERTARGETVIEW t,const FLOAT* rgba,const D3D10_DDI_RECT* rects,UINT count){
@@ -43,7 +43,7 @@ void clearRects(H h,D3D10DDI_HRENDERTARGETVIEW t,const FLOAT* rgba,const D3D10_D
 void clear(H h,D3D10DDI_HRENDERTARGETVIEW t,FLOAT* rgba){clearRects(h,t,rgba,nullptr,0);}
 void region(H h,R dst,UINT ds,UINT x,UINT y,UINT z,R src,UINT ss,const Box* box,UINT flags=0){
  auto& a=res(src);auto& b=res(dst);Box s=box?*box:full(a);
- if(ds||ss||z||flags||a.id==b.id||a.format!=b.format||a.unit!=b.unit||!valid(a,s)||
+ if(ds||ss||z||flags||!b.id||a.id==b.id||a.format!=b.format||a.unit!=b.unit||!valid(a,s)||
     b.shared||b.mapped||x>b.width||y>b.height||UINT(s.right-s.left)>b.width-x||
     UINT(s.bottom-s.top)>b.height-y)return dev(h).fail(E_INVALIDARG);
  Access from(h,src,D3D10_DDI_MAP_READ);if(!from.m.pData)return;
