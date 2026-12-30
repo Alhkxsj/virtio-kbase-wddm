@@ -12,6 +12,7 @@ struct VkbAlloc {
  u64 gpuVa;
 };
 struct Adapter {
+ bool cursorVisible=false,cursorReady=false;
  bool online=true,fault=false,visible=true;
  VkbAlloc saved{};
  VkbAlloc* activePrimary=&saved;
@@ -38,6 +39,7 @@ static bool DestroyDmaHeapScanout(Adapter*a,VkbAlloc* al){
  require(al!=a->activePrimary);
  return a->record('D');
 }
+static bool SyncCursorVisibility(Adapter* a,bool show){return a->record(show?'C':'c');}
 #include "../kmd/scanout_sequence.h"
 
 static void check(char failure,const char* log,u32 expected,bool visible=true){
@@ -68,6 +70,18 @@ void run(){
  a.failure=0;
  require(ChangeVisibility(&a,true) && a.visible);
  require(a.log=="HHEERER");
+ Adapter b;
+ b.cursorVisible=b.cursorReady=true;
+ b.failure='c';
+ require(!ChangeVisibility(&b,false)&&b.visible&&b.log=="c");
+ b.failure='H';b.log.clear();
+ require(!ChangeVisibility(&b,false)&&b.visible&&b.log=="cHC");
+ b.failure=0;b.log.clear();
+ require(ChangeVisibility(&b,false)&&!b.visible&&b.log=="cH");
+ b.failure='C';b.log.clear();
+ require(!ChangeVisibility(&b,true)&&!b.visible&&b.log=="ERCH");
+ b.failure=0;b.log.clear();
+ require(ChangeVisibility(&b,true)&&b.visible&&b.log=="ERC");
  a.activePrimary=nullptr;
  require(ChangeVisibility(&a,false) && !a.visible && a.log=="HHEERER");
 }

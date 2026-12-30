@@ -24,6 +24,9 @@ static bool SendCursor(Adapter* a,bool update,bool show,int x,int y,u32 hotX,u32
  cmd.hot_x=hotX;cmd.hot_y=hotY;
  return TransferCursor(a,&cmd,sizeof cmd);
 }
+bool SyncCursorVisibility(Adapter* a,bool visible){
+ return SendCursor(a,true,visible,a->cursorX,a->cursorY,a->hotX,a->hotY);
+}
 static NTSTATUS Position(HANDLE ctx,const DXGKARG_SETPOINTERPOSITION* p){
  if(!ctx||!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto a=static_cast<Adapter*>(ctx);
@@ -34,7 +37,7 @@ static NTSTATUS Position(HANDLE ctx,const DXGKARG_SETPOINTERPOSITION* p){
  if(a->fault)return STATUS_DEVICE_NOT_READY;
  const bool show=p->Flags.Visible!=0;
  const int x=show?p->X:a->cursorX,y=show?p->Y:a->cursorY;
- if(a->cursorId&&!SendCursor(a,show!=a->cursorVisible,show,x,y,a->hotX,a->hotY))
+ if(a->cursorReady&&!SendCursor(a,show!=a->cursorVisible,show,x,y,a->hotX,a->hotY))
   return STATUS_IO_DEVICE_ERROR;
  a->cursorX=x;a->cursorY=y;a->cursorVisible=show;
  return STATUS_SUCCESS;
@@ -54,9 +57,11 @@ static NTSTATUS Shape(HANDLE ctx,const DXGKARG_SETPOINTERSHAPE* p){
  for(u32 row=0;row<p->Height;row++)
   RtlCopyMemory(pixels+row*cursorEdge*4,src+row*p->Pitch,p->Width*4);
  CursorUpload upload{{0x105},{0,0,cursorEdge,cursorEdge},0,a->cursorId,0};
+ a->cursorReady=false;
  if(!Transfer(a,&upload,sizeof upload,0x1100))return STATUS_IO_DEVICE_ERROR;
- if(a->cursorVisible&&!SendCursor(a,true,true,a->cursorX,a->cursorY,p->XHot,p->YHot))
+ if(a->visible&&a->cursorVisible&&!SendCursor(a,true,true,a->cursorX,a->cursorY,p->XHot,p->YHot))
   return STATUS_IO_DEVICE_ERROR;
+ a->cursorReady=true;
  a->hotX=p->XHot;a->hotY=p->YHot;
  return STATUS_SUCCESS;
 }

@@ -63,7 +63,7 @@ struct Adapter {
  volatile LONG online,pending,fault;
  bool context,blob,visible;
  u32 seq,dispW,dispH;
- bool cursorEnabled,cursorVisible;
+ bool cursorEnabled,cursorVisible,cursorReady;
  u32 cursorId,hotX,hotY;
  int cursorX,cursorY;
  u64 arenaGpuVa;
@@ -108,6 +108,7 @@ bool ApplyScanout(Adapter*,const VkbAlloc*,bool visible);
 bool FlushScanout(Adapter*,u32 resId,u32 x,u32 y,u32 w,u32 h);
 bool SetScanoutVisibility(Adapter*,bool visible);
 bool RunScanoutTest(Adapter*,u32 count,u32* completed,u64* lastVa,u32* lastRes);
+bool SyncCursorVisibility(Adapter*,bool);
 void InstallCursor(DRIVER_INITIALIZATION_DATA&);
 bool RunCursorTest(Adapter*,u32 count,u32* completed);
 NTSTATUS StartWorker(Adapter*);

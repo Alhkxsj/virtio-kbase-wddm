@@ -35,9 +35,20 @@ static bool TestScanoutSequence(Adapter*a,u32 count,u32* completed,u64* lastVa,u
 
 // Keep the last accepted state when the host rejects a visibility change.
 static bool ChangeVisibility(Adapter*a,bool visible){
- if(a->online&&!a->fault&&a->activePrimary){
-  if(visible&&!EnsureScanout(a,a->activePrimary))return false;
-  if(!ApplyScanout(a,a->activePrimary,visible))return false;
+ if(a->online&&!a->fault){
+  const bool cursor=a->cursorVisible&&a->cursorReady&&visible!=a->visible;
+  if(cursor&&!visible&&!SyncCursorVisibility(a,false))return false;
+  if(a->activePrimary){
+   if(visible&&!EnsureScanout(a,a->activePrimary))return false;
+   if(!ApplyScanout(a,a->activePrimary,visible)){
+    if(cursor&&!visible&&!a->fault)SyncCursorVisibility(a,true);
+    return false;
+   }
+  }
+  if(cursor&&visible&&!SyncCursorVisibility(a,true)){
+   if(a->activePrimary&&!a->fault)ApplyScanout(a,a->activePrimary,false);
+   return false;
+  }
  }
  a->visible=visible;
  return true;
