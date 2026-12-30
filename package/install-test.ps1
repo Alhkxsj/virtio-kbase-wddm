@@ -33,7 +33,19 @@ foreach($row in Get-Content vkbase.inf){
  if($t -match '^\[(.+)\]$'){$inFiles=($Matches[1] -eq 'SourceDisksFiles');continue}
  if($inFiles -and $t -match '^([a-z0-9_.-]+)=1$' -and !$verified[$Matches[1]]){throw "Missing checksum: $t"}
 }
+# Stripped ARM64 images may lack the TrustedPublisher store. Opening it
+# read/write creates it if absent. Keep the old driver until trust is ready.
+foreach($s in 'TrustedPublisher','Root'){
+ $store=[System.Security.Cryptography.X509Certificates.X509Store]::new($s,[System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
+ try {
+  $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+  $store.Add($c)
+  if($store.Certificates.Find('FindByThumbprint',$Thumbprint,$false).Count -eq 0){throw "Certificate missing from $s"}
+ } finally {
+  $store.Close()
+ }
+}
 RemoveVkbaseDriver
-foreach($s in 'Root','TrustedPublisher'){Import-Certificate -FilePath ./vkbase.cer -CertStoreLocation "Cert:\LocalMachine\$s"}
 pnputil /add-driver vkbase.inf /install
-if($LASTEXITCODE){throw 'Install failed'}
+if($LASTEXITCODE -eq 3010){Write-Output 'Driver installed. Restart required.';return}
+if($LASTEXITCODE){throw "Install failed ($LASTEXITCODE)"}
