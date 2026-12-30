@@ -1,6 +1,12 @@
 #pragma once
 
-// Both DDIs emit one zero DWORD. Leave the cursor untouched on failure.
+// FlipOnVSyncMmIo defers programming to SetVidPnSourceAddress.
+template<class Request>
+static bool IsMmioFlip(const Request* p){
+ return p->Flags.Flip&&!p->Flags.Blt&&!p->pDmaBuffer;
+}
+
+// DMA-backed requests emit one zero DWORD.
 template<class Request>
 static NTSTATUS EmitDmaMarker(Request* request){
  if(!request)return STATUS_INVALID_PARAMETER;

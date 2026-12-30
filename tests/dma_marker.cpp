@@ -10,6 +10,13 @@ static void RtlZeroMemory(void* dst,size_t len){std::memset(dst,0,len);}
 
 struct Request {void* pDmaBuffer;u32 DmaSize;};
 int main(){
+ struct Present {struct {bool Flip,Blt;} Flags;void* pDmaBuffer;};
+ Present flip{{true,false},nullptr};
+ if(!IsMmioFlip(&flip))std::abort();
+ flip.pDmaBuffer=&flip;
+ if(IsMmioFlip(&flip))std::abort();
+ Present blt{{false,true},nullptr};
+ if(IsMmioFlip(&blt))std::abort();
  if(EmitDmaMarker<Request>(nullptr)!=STATUS_INVALID_PARAMETER)std::abort();
  Request empty{nullptr,4};
  if(EmitDmaMarker(&empty)!=STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER)std::abort();

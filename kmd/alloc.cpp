@@ -492,6 +492,16 @@ static NTSTATUS DescribeAlloc(HANDLE ctx,DXGKARG_DESCRIBEALLOCATION* p){
  p->Rotation=D3DDDI_ROTATION_IDENTITY;
  return STATUS_SUCCESS;
 }
+static NTSTATUS ValidateMmioFlip(Adapter* a,const DXGKARG_PRESENT* p){
+ if(!p->pAllocationList||KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_PARAMETER;
+ auto token=p->pAllocationList[DXGK_PRESENT_SOURCE_INDEX].hDeviceSpecificAllocation;
+ if(!token)return STATUS_INVALID_PARAMETER;
+ AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
+ DeviceLock guard(a);
+ auto al=Allocation(a,token);
+ if(!al||!al->primary||!al->dxgiFormat)return STATUS_INVALID_PARAMETER;
+ return EnsureScanout(a,al)?STATUS_SUCCESS:STATUS_DEVICE_NOT_READY;
+}
 static NTSTATUS PresentDdi(HANDLE ctx,DXGKARG_PRESENT* p){
  if(!ctx||!p)return STATUS_INVALID_PARAMETER;
  // CreateCtx returns the adapter as hContext.
@@ -501,7 +511,10 @@ static NTSTATUS PresentDdi(HANDLE ctx,DXGKARG_PRESENT* p){
  if(p->Flags.Blt)InterlockedIncrement(&a->blts);
  // VidPn owns flip timing. Never switch scanout while constructing DMA.
  // Mesa flushes rendering before pfnPresentCb for both present models.
- const NTSTATUS status=(p->Flags.Flip||p->Flags.Blt)?EmitDmaMarker(p):STATUS_NOT_SUPPORTED;
+ NTSTATUS status=STATUS_NOT_SUPPORTED;
+ if(p->Flags.Flip||p->Flags.Blt){
+  status=IsMmioFlip(p)?ValidateMmioFlip(a,p):EmitDmaMarker(p);
+ }
  if(!NT_SUCCESS(status))InterlockedIncrement(&a->presentErrors);
  return status;
 }
