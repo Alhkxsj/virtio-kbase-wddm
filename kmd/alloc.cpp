@@ -1,4 +1,5 @@
 #include "vkb.h"
+#include "dma_reply.h"
 #include "../include/surface.h"
 static NTSTATUS StandardImage(VkbAllocPriv* priv,u32 width,u32 height,D3DDDIFORMAT f){
  u32 dxgi=0;
@@ -87,7 +88,7 @@ static bool BindSurface(VkbAlloc* al){
  ScanoutBindReq req{{17,sizeof(ScanoutBindReq),0,0},al->hostBoId,al->resId,
                     al->width,al->height,al->stride,al->fourcc,0};
  ScanoutBindRsp rsp{};
- return Send(al->ownerDev,&req,sizeof req,&rsp,sizeof rsp)&&rsp.len>=sizeof rsp&&!rsp.ret;
+ return Send(al->ownerDev,&req,sizeof req,&rsp,sizeof rsp)&&rsp.len==sizeof rsp&&!rsp.ret;
 }
 static void LogBindFail(Adapter* a,u32 step,u32 ctx,u64 off,u64 sz){
  InterlockedExchange(&a->lastBindFail,static_cast<LONG>(step));
@@ -107,7 +108,11 @@ static bool Bind(VkbAlloc*al,u64 offset){
  if(shared){
   BoAllocReq req{{5,sizeof(BoAllocReq),0,0},al->size,kBoFlagScanoutDmaHeap,0};
   BoAllocRsp rsp{};
-  if(!Send(d,&req,sizeof req,&rsp,sizeof rsp)||rsp.ret||!rsp.bo_id){
+  if(!Send(d,&req,sizeof req,&rsp,sizeof rsp)||
+     !AcceptDmaReply(rsp,al->size,[d](u32 id){
+      BoFreeReq cleanup{{6,sizeof(BoFreeReq),0,0},id,0};
+      Send(d,&cleanup,sizeof cleanup,nullptr,0);
+     })){
    LogBindFail(a,2,d->ctxId,offset,al->size);return false;
   }
   al->hostBoId=rsp.bo_id;

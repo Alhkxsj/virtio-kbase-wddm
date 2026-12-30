@@ -1,7 +1,10 @@
 #include "vkb.h"
+#include "dma_reply.h"
+static bool BoFree(Adapter*,u32);
 static bool BoAllocDmaHeap(Adapter*a,u64 size,u32* outBoId,u64* outGpuVa){
  auto p=a->bars[2].va;
  auto shared=(volatile Shared*)p;
+ if(shared->offset!=sizeof(Shared))return false;
  auto rsp=(volatile BoAllocRsp*)(p+sizeof(Shared));
  rsp->len=sizeof(BoAllocRsp);rsp->ret=-1;rsp->bo_id=0;rsp->gpu_va=0;rsp->size=0;
  SubmitBoAlloc cmd{};
@@ -10,8 +13,10 @@ static bool BoAllocDmaHeap(Adapter*a,u64 size,u32* outBoId,u64* outGpuVa){
  KeMemoryBarrier();
  if(!Transfer(a,&cmd,sizeof cmd,0x1100))return false;
  KeMemoryBarrier();
- if(shared->seq!=a->seq||rsp->ret||!rsp->bo_id||!rsp->gpu_va)return false;
- *outBoId=rsp->bo_id;*outGpuVa=rsp->gpu_va;
+ if(shared->seq!=a->seq)return false;
+ const BoAllocRsp reply{rsp->len,rsp->ret,rsp->bo_id,0,rsp->gpu_va,rsp->size};
+ if(!AcceptDmaReply(reply,size,[a](u32 id){BoFree(a,id);}))return false;
+ *outBoId=reply.bo_id;*outGpuVa=reply.gpu_va;
  return true;
 }
 static bool BoFree(Adapter*a,u32 boId){
@@ -28,6 +33,7 @@ static bool BoFree(Adapter*a,u32 boId){
 static bool ScanoutBind(Adapter*a,u32 boId,u32 resId,u32 w,u32 h,u32 stride,u32 fourcc){
  auto p=a->bars[2].va;
  auto shared=(volatile Shared*)p;
+ if(shared->offset!=sizeof(Shared))return false;
  auto rsp=(volatile ScanoutBindRsp*)(p+sizeof(Shared));
  rsp->len=sizeof(ScanoutBindRsp);rsp->ret=-1;
  SubmitScanoutBind cmd{};
@@ -36,7 +42,7 @@ static bool ScanoutBind(Adapter*a,u32 boId,u32 resId,u32 w,u32 h,u32 stride,u32 
  KeMemoryBarrier();
  if(!Transfer(a,&cmd,sizeof cmd,0x1100))return false;
  KeMemoryBarrier();
- return shared->seq==a->seq&&rsp->ret==0;
+ return shared->seq==a->seq&&rsp->len==sizeof *rsp&&rsp->ret==0;
 }
 static bool AllocateScanout(Adapter*a,VkbAlloc* al){
  if(!a->online||a->fault||!al||!al->width||!al->height||!al->stride)return false;
