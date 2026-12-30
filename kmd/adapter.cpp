@@ -466,6 +466,7 @@ static NTSTATUS QueueWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine,boo
 }
 _Use_decl_annotations_
 static VOID FenceDpcRoutine(PKDPC,PVOID ctx,PVOID,PVOID){
+ if(!ctx)return;
  auto* a=static_cast<Adapter*>(ctx);
  KeAcquireSpinLockAtDpcLevel(&a->fenceLock);
  if(!a->fences.start()){
