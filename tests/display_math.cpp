@@ -1,6 +1,7 @@
 #include "../kmd/display_math.h"
 #include <climits>
 #include <cstdlib>
+#include <initializer_list>
 using namespace wire;
 static void check(bool value){if(!value)std::abort();}
 int main(){
@@ -13,6 +14,12 @@ int main(){
  check(VirtualLine(166666,720)==749&&VirtualLine(166667,720)==0);
  check(VirtualLine(UINT64_MAX,2160)<2190);
  for(u64 t=0;t<10000000;t+=127){
+  for(auto height:{480u,720u,1080u,2160u}){
+   const u64 wait=UntilBlank(t,height);
+   check(wait&&wait<=166667);
+   check(VirtualLine(t+wait,height)==height);
+   check(VirtualLine(t+wait-1,height)<height);
+  }
   check(VirtualLine(t,1080)<1110);
   check(VirtualLine(t,1080)==VirtualLine(t+10000000,1080));
  }

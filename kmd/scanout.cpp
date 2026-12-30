@@ -155,33 +155,45 @@ static BOOLEAN NotifyVsyncRoutine(PVOID param){
  }
  return TRUE;
 }
-void NotifyVsync(Adapter*a){
+static void NotifyVsync(Adapter*a){
  if(a->online&&InterlockedCompareExchange(&a->vsyncEnabled,0,0)){
   BOOLEAN ret=FALSE;
   a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyVsyncRoutine,a,0,&ret);
  }
 }
+static void ApplyPendingFlip(Adapter* a){
+ if(!InterlockedCompareExchangePointer(&a->pendingFlip,nullptr,nullptr))return;
+ DeviceLock guard(a);
+ if(!a->online||a->fault)return;
+ // Serialize dequeue with passive flips so an older token cannot win.
+ auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
+ if(!token)return;
+ auto al=Allocation(a,token);
+ if(EnsureScanout(a,al)&&(!a->visible||ApplyScanout(a,al,true)))SetActivePrimary(a,al);
+ else ++a->failedFlips;
+}
 static KSTART_ROUTINE WorkerMain;
 _Use_decl_annotations_
 static VOID WorkerMain(PVOID ctx){
  auto* a=(Adapter*)ctx;
+ u64 next=0;
  for(;;){
-  KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,nullptr);
+  LARGE_INTEGER delay{};
+  const bool enabled=ReadNoFence(&a->vsyncEnabled)!=0;
+  if(enabled){
+   const u64 now=KeQueryInterruptTime();
+   if(!next)next=now+UntilBlank(now,a->dispH);
+   delay.QuadPart=now>=next?0:-static_cast<LONGLONG>(next-now);
+  }else next=0;
+  KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,enabled?&delay:nullptr);
   if(InterlockedCompareExchange(&a->workerStop,0,0))break;
-  bool shown=false;
-  {
-   DeviceLock guard(a);
-   if(!a->online||a->fault)continue;
-   // Serialize dequeue with passive flips so an older token cannot win.
-   auto token=InterlockedExchangePointer(&a->pendingFlip,nullptr);
-   if(!token)continue;
-   auto al=Allocation(a,token);
-   if(!EnsureScanout(a,al)){++a->failedFlips;continue;}
-   if(a->visible)shown=ApplyScanout(a,al,true);
-   if(!a->visible||shown)SetActivePrimary(a,al);
-   else ++a->failedFlips;
+  ApplyPendingFlip(a);
+  // A flip can wake us before the deadline. Keep the original deadline
+  // across wakeups and coalesce missed frames after a slow host transfer.
+  if(next&&KeQueryInterruptTime()>=next){
+   NotifyVsync(a);
+   next=0;
   }
-  if(shown)NotifyVsync(a);
  }
  KeSetEvent(&a->workerExited,IO_NO_INCREMENT,FALSE);
  PsTerminateSystemThread(STATUS_SUCCESS);
@@ -213,6 +225,9 @@ void StopWorker(Adapter*a){
 }
 void SignalFlip(Adapter*a,HANDLE id){
  InterlockedExchangePointer(&a->pendingFlip,id);
+ WakeDisplayWorker(a);
+}
+void WakeDisplayWorker(Adapter*a){
  KIRQL irql=KeGetCurrentIrql();
  if(irql<=DISPATCH_LEVEL){
   KeSetEvent(&a->flipEvent,IO_NO_INCREMENT,FALSE);

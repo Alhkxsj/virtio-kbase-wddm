@@ -8,6 +8,15 @@ inline u32 VirtualLine(u64 ticks,u32 height){
  constexpr u64 second=10000000;
  return u32(((ticks%second)*refreshHz%second)*(height+blankLines)/second);
 }
+// First 100 ns tick in the next blanking interval, on the VirtualLine clock.
+inline u64 UntilBlank(u64 ticks,u32 height){
+ constexpr u64 second=10000000;
+ const u64 lines=u64(height)+blankLines;
+ const u64 start=(second*height+lines-1)/lines;
+ const u64 phase=ticks%second*refreshHz%second;
+ const u64 delta=(phase<start?start:second+start)-phase;
+ return (delta+refreshHz-1)/refreshHz;
+}
 inline bool CursorLayout(u32 w,u32 h,u32 pitch,u32 x,u32 y){
  return w&&h&&w<=cursorEdge&&h<=cursorEdge&&pitch>=w*4&&pitch<=4096&&x<w&&y<h;
 }

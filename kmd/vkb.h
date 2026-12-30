@@ -118,7 +118,7 @@ bool RunCursorTest(Adapter*,u32 count,u32* completed);
 NTSTATUS StartWorker(Adapter*);
 void StopWorker(Adapter*);
 void SignalFlip(Adapter*,HANDLE);
-void NotifyVsync(Adapter*);
+void WakeDisplayWorker(Adapter*);
 void InstallVidpn(DRIVER_INITIALIZATION_DATA&);
 void InstallAdapter(DRIVER_INITIALIZATION_DATA&);
 void InstallAlloc(DRIVER_INITIALIZATION_DATA&);

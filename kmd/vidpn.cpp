@@ -178,7 +178,6 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
   return STATUS_SUCCESS;
  }
  AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
- bool shown=false;
  {
   DeviceLock guard(a);
   auto al=Allocation(a,p->hAllocation);
@@ -188,17 +187,16 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
   if(!EnsureScanout(a,al))return STATUS_DEVICE_NOT_READY;
   if(a->visible){
    if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;
-   shown=true;
   }
   SetActivePrimary(a,al);
  }
- if(shown)NotifyVsync(a);
  return STATUS_SUCCESS;
 }
 static NTSTATUS CtrlIrq(HANDLE h,DXGK_INTERRUPT_TYPE type,BOOLEAN enable){
  auto* a=(Adapter*)h;
  if(type==DXGK_INTERRUPT_CRTC_VSYNC){
-  InterlockedExchange(&a->vsyncEnabled,enable?1:0);
+  const LONG value=enable?1:0;
+  if(InterlockedExchange(&a->vsyncEnabled,value)!=value)WakeDisplayWorker(a);
  }
  return STATUS_SUCCESS;
 }
