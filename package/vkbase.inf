@@ -12,7 +12,6 @@ PnpLockdown=1
 
 [Models.NTarm64.10.0...22000]
 %Device%=Install,PCI\VEN_1AF4&DEV_1050&SUBSYS_50611AF4
-%Device%=Install,PCI\VEN_1AF4&DEV_1050
 
 [Install.NT]
 CopyFiles=DriverFiles
