@@ -7,6 +7,7 @@ extern "C" {
 #pragma intrinsic(_InterlockedExchange, _InterlockedCompareExchange, _InterlockedIncrement)
 #include "../include/vkb_abi.h"
 #include "display_math.h"
+#include "fence_queue.h"
 using namespace wire;
 struct Region { PHYSICAL_ADDRESS pa; ULONG size; PUCHAR va; };
 struct Queue {
@@ -47,8 +48,6 @@ struct VkbOpenAlloc {
  u32 magic; VkbAlloc* alloc; VkbDevice* dev; u64 gpuVa; bool attached,queryOnly;
  LIST_ENTRY link;
 };
-struct PendingFence { u32 fenceId,node,engine; bool preempt; };
-constexpr u32 kFenceQueueCap=256;
 struct Adapter {
  DXGKRNL_INTERFACE dx;
  PDEVICE_OBJECT pdo;
@@ -79,8 +78,8 @@ struct Adapter {
  PVOID workerObj;
  KSPIN_LOCK fenceLock;
  KDPC fenceDpc;
- PendingFence fenceQ[kFenceQueueCap];
- u32 fenceHead,fenceTail;
+ FenceQueue fences;
+ KEVENT fenceIdle;
 };
 // DeviceLock protects the pointer. TDR diagnostics read only the cached ID.
 inline void SetActivePrimary(Adapter* a,VkbAlloc* al){

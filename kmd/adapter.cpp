@@ -57,6 +57,7 @@ static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  a->nextCtxId=1;a->shmemSlotMask[0]=1;
  ExInitializeRundownProtection(&a->users);
  KeInitializeSpinLock(&a->fenceLock);
+ KeInitializeEvent(&a->fenceIdle,NotificationEvent,TRUE);
  KeInitializeDpc(&a->fenceDpc,FenceDpcRoutine,a);
  KeInitializeEvent(&a->flipEvent,SynchronizationEvent,FALSE);
  KeInitializeMutex(&a->powerLock,0);
@@ -427,6 +428,7 @@ static BOOLEAN NotifyDmaRoutine(PVOID param){
   d.DmaPreempted.EngineOrdinal=n->engine;
   d.DmaPreempted.LastCompletedFenceId=n->lastCompleted;
  }else{
+  InterlockedExchange(&n->a->lastCompletedFence,static_cast<LONG>(n->fenceId));
   d.InterruptType=DXGK_INTERRUPT_DMA_COMPLETED;
   d.DmaCompleted.SubmissionFenceId=n->fenceId;
   d.DmaCompleted.NodeOrdinal=n->node;
@@ -439,51 +441,50 @@ static BOOLEAN NotifyDmaRoutine(PVOID param){
 static NTSTATUS CompleteWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine,bool preempt,UINT lastCompleted){
  DmaNotifyCtx n{a,fenceId,node,engine,lastCompleted,preempt};
  BOOLEAN ret=FALSE;
- return a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyDmaRoutine,&n,0,&ret);
+ auto s=a->dx.DxgkCbSynchronizeExecution(a->dx.DeviceHandle,NotifyDmaRoutine,&n,0,&ret);
+ return NT_SUCCESS(s)&&!ret?STATUS_IO_DEVICE_ERROR:s;
 }
 static NTSTATUS QueueWddmFence(Adapter* a,UINT fenceId,UINT node,UINT engine,bool preempt){
+ if(node||engine)return STATUS_INVALID_PARAMETER;
  KIRQL old;
  KeAcquireSpinLock(&a->fenceLock,&old);
- u32 next=(a->fenceTail+1)%kFenceQueueCap;
- if(next==a->fenceHead){
+ if(!a->online||a->fault||a->fences.resetting){
+  KeReleaseSpinLock(&a->fenceLock,old);
+  return STATUS_DEVICE_NOT_READY;
+ }
+ if(!a->fences.push({fenceId,node,engine,preempt})){
   KeReleaseSpinLock(&a->fenceLock,old);
   return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
  }
- a->fenceQ[a->fenceTail]={fenceId,node,engine,preempt};
- a->fenceTail=next;
  if(!preempt){
   // Publish accepted submissions in queue order before the DPC can dequeue.
   InterlockedExchange(&a->lastSubmittedFence,static_cast<LONG>(fenceId));
  }
+ if(!a->fences.draining)KeInsertQueueDpc(&a->fenceDpc,nullptr,nullptr);
  KeReleaseSpinLock(&a->fenceLock,old);
- KeInsertQueueDpc(&a->fenceDpc,nullptr,nullptr);
  return STATUS_SUCCESS;
 }
 _Use_decl_annotations_
 static VOID FenceDpcRoutine(PKDPC,PVOID ctx,PVOID,PVOID){
- if(!ctx)return;
  auto* a=static_cast<Adapter*>(ctx);
- for(;;){
-  PendingFence item{};
-  KIRQL old;
-  KeAcquireSpinLock(&a->fenceLock,&old);
-  if(a->fenceHead==a->fenceTail){
-   KeReleaseSpinLock(&a->fenceLock,old);
-   break;
-  }
-  item=a->fenceQ[a->fenceHead];
-  a->fenceHead=(a->fenceHead+1)%kFenceQueueCap;
-  KeReleaseSpinLock(&a->fenceLock,old);
-  if(ReadNoFence(&a->online)){
-   if(item.preempt){
-    const UINT lastDone=static_cast<UINT>(ReadNoFence(&a->lastCompletedFence));
-    CompleteWddmFence(a,item.fenceId,item.node,item.engine,true,lastDone);
-   }else{
-    InterlockedExchange(&a->lastCompletedFence,static_cast<LONG>(item.fenceId));
-    CompleteWddmFence(a,item.fenceId,item.node,item.engine,false,0);
-   }
-  }
+ KeAcquireSpinLockAtDpcLevel(&a->fenceLock);
+ if(!a->fences.start()){
+  KeReleaseSpinLockFromDpcLevel(&a->fenceLock);
+  return;
  }
+ KeClearEvent(&a->fenceIdle);
+ PendingFence item{};
+ while(a->fences.take(item)){
+  KeReleaseSpinLockFromDpcLevel(&a->fenceLock);
+  if(a->online&&!a->fault){
+   const UINT done=static_cast<UINT>(ReadNoFence(&a->lastCompletedFence));
+   if(!NT_SUCCESS(CompleteWddmFence(a,item.fenceId,item.node,item.engine,item.preempt,done)))
+    InterlockedExchange(&a->fault,1);
+  }
+  KeAcquireSpinLockAtDpcLevel(&a->fenceLock);
+ }
+ KeSetEvent(&a->fenceIdle,IO_NO_INCREMENT,FALSE);
+ KeReleaseSpinLockFromDpcLevel(&a->fenceLock);
 }
 static NTSTATUS BuildPaging(HANDLE ctx,DXGKARG_BUILDPAGINGBUFFER* p){
  if(!p)return STATUS_INVALID_PARAMETER;
@@ -517,14 +518,25 @@ static NTSTATUS APIENTRY ResetEngine(HANDLE h,DXGKARG_RESETENGINE* p){
  auto* a=static_cast<Adapter*>(h);
  KIRQL old;
  KeAcquireSpinLock(&a->fenceLock,&old);
+ if(a->fences.resetting){
+  KeReleaseSpinLock(&a->fenceLock,old);
+  return STATUS_DEVICE_BUSY;
+ }
+ a->fences.resetting=true;
+ KeReleaseSpinLock(&a->fenceLock,old);
+ // Let the current synchronized notification finish before discarding the tail.
+ LARGE_INTEGER timeout{};
+ timeout.QuadPart=-10000000LL;
+ if(KeWaitForSingleObject(&a->fenceIdle,Executive,KernelMode,FALSE,&timeout)!=STATUS_SUCCESS){
+  InterlockedExchange(&a->fault,1);
+  return STATUS_IO_TIMEOUT;
+ }
+ KeAcquireSpinLock(&a->fenceLock,&old);
  const LONG submitted=ReadNoFence(&a->lastSubmittedFence);
  const LONG completed=ReadNoFence(&a->lastCompletedFence);
- if(a->fenceHead!=a->fenceTail||submitted!=completed){
-  p->LastAbortedFenceId=static_cast<UINT>(submitted);
-  a->fenceHead=a->fenceTail=0;
- }else{
-  p->LastAbortedFenceId=0;
- }
+ p->LastAbortedFenceId=submitted!=completed?static_cast<UINT>(submitted):0u;
+ InterlockedExchange(&a->lastSubmittedFence,completed);
+ a->fences.clear();
  KeReleaseSpinLock(&a->fenceLock,old);
  if(!ReadNoFence(&a->online)||ReadNoFence(&a->fault))return STATUS_DEVICE_NOT_READY;
  return STATUS_SUCCESS;

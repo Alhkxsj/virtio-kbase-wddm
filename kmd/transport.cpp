@@ -49,14 +49,20 @@ NTSTATUS Init(Adapter*a){
 }
 void Shutdown(Adapter*a){
  if(a->context&&!a->fault)Close(a);
- InterlockedExchange(&a->online,0);
+ {
+  KIRQL old;
+  KeAcquireSpinLock(&a->fenceLock,&old);
+  InterlockedExchange(&a->online,0);
+  KeReleaseSpinLock(&a->fenceLock,old);
+ }
  bool safe=Reset(a);
  KeRemoveQueueDpc(&a->fenceDpc);
  KeFlushQueuedDpcs();
  {
   KIRQL old;
   KeAcquireSpinLock(&a->fenceLock,&old);
-  a->fenceHead=a->fenceTail=0;
+  a->fences.clear();
+  InterlockedExchange(&a->lastSubmittedFence,ReadNoFence(&a->lastCompletedFence));
   KeReleaseSpinLock(&a->fenceLock,old);
  }
  for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
