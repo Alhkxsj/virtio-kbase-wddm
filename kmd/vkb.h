@@ -61,7 +61,7 @@ struct Adapter {
  LIST_ENTRY devices,allocations;
  u32 shmemSlotMask[2];
  volatile LONG nextCtxId;
- volatile LONG online,pending,fault,controlRekicks;
+ volatile LONG online,pending,fault,controlRekicks,controlRecoveries;
  bool context,blob,visible;
  u32 seq,dispW,dispH;
  bool cursorEnabled,cursorVisible,cursorReady;

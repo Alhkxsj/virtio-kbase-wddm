@@ -85,7 +85,7 @@ void Drain(Adapter*a,Queue&q){
 // Interrupt time is in 100 ns units. A 1 ms wait can take a full timer tick.
 static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout){
  const u64 start=KeQueryInterruptTime();
- bool notifiedAgain=false;
+ bool notifiedAgain=false,recovering=false;
  LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
  do{
   if(!a->online)Drain(a,q);
@@ -94,14 +94,25 @@ static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout){
    Drain(a,q);
    st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&zero);
   }
-  if(st==STATUS_SUCCESS)return true;
+  if(st==STATUS_SUCCESS){
+   if(recovering&&!ReadNoFence(&a->fault))InterlockedIncrement(&a->controlRecoveries);
+   return true;
+  }
   const u64 elapsed=KeQueryInterruptTime()-start;
-  if(elapsed>=timeout)return false;
-  // A virtio notification is only a hint. Ring the doorbell once more
-  // without republishing the descriptor, changing avail or extending the wait.
-  if(!notifiedAgain && &q==&a->q[0] && elapsed>=10000000ULL &&
-     ReadNoFence(&a->online) && !ReadNoFence(&a->fault) &&
-     ReadNoFence(&q.active)==1){
+  const bool expired=elapsed>=timeout;
+  if(recovering){
+   if(elapsed-timeout>=2500000ULL||ReadNoFence(&a->fault)||!ReadNoFence(&a->online))return false;
+   continue;
+  }
+  if(!expired&&(notifiedAgain||elapsed<10000000ULL))continue;
+  // Only ring the original descriptor. Never replay a BO/CSF command.
+  // At expiry allow 250 ms for a late completion (including a racing DPC).
+  const bool live=&q==&a->q[0]&&ReadNoFence(&a->online)&&!ReadNoFence(&a->fault);
+  if(expired){
+   if(!live||elapsed-timeout>=2500000ULL)return false;
+   recovering=true;
+  }
+  if(live&&ReadNoFence(&q.active)==1){
    notifiedAgain=true;
    InterlockedIncrement(&a->controlRekicks);
    Write16(a->notify+q.notify,0);

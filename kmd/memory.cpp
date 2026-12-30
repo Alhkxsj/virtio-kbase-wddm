@@ -16,6 +16,7 @@ static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
   TraceReg(L"TraceOnline",ReadNoFence(&a->online));
   TraceReg(L"TraceFault",ReadNoFence(&a->fault));
   TraceReg(L"TraceControlRekicks",ReadNoFence(&a->controlRekicks));
+  TraceReg(L"TraceControlRecoveries",ReadNoFence(&a->controlRecoveries));
   TraceReg(L"TraceStops",a->stops);
   TraceReg(L"TraceVisible",a->visible?1u:0u);
   TraceReg(L"TraceCommits",ReadNoFence(&a->commits));
