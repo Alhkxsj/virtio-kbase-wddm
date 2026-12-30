@@ -192,6 +192,7 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  if(!h||!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
  InterlockedIncrement(&a->addressCalls);
+ if(p->PrimaryAddress.QuadPart)InterlockedIncrement(&a->nonzeroAddresses);
  if(!p->hAllocation||!a->online)return STATUS_INVALID_PARAMETER;
  if(KeGetCurrentIrql()!=PASSIVE_LEVEL){
   return SignalFlip(a,p->hAllocation,p->PrimaryAddress.QuadPart)?STATUS_SUCCESS:STATUS_INSUFFICIENT_RESOURCES;

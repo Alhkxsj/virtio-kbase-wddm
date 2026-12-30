@@ -239,6 +239,7 @@ static NTSTATUS CreateAlloc(HANDLE ctx,DXGKARG_CREATEALLOCATION*p){
   if(priv.kind){
    if(priv.kind>2||(priv.primary&&!image)||(image&&!vkb::valid(priv))||!priv.boSize||priv.boSize%PAGE_SIZE||priv.reserved||
      (priv.boFlags&~7u)||priv.boSize>(priv.kind==1?ArenaBytes(a):64ULL<<20)){
+    if(image){++a->rejectedImages;a->rejectedFormat=priv.format;}
     error=STATUS_INVALID_PARAMETER;break;
    }
    d=FindDevice(a,nullptr,priv.ctxId);
@@ -490,12 +491,18 @@ static NTSTATUS DescribeAlloc(HANDLE ctx,DXGKARG_DESCRIBEALLOCATION* p){
  p->Rotation=D3DDDI_ROTATION_IDENTITY;
  return STATUS_SUCCESS;
 }
-static NTSTATUS PresentDdi(HANDLE,DXGKARG_PRESENT* p){
- if(!p)return STATUS_INVALID_PARAMETER;
+static NTSTATUS PresentDdi(HANDLE ctx,DXGKARG_PRESENT* p){
+ if(!ctx||!p)return STATUS_INVALID_PARAMETER;
+ // CreateCtx returns the adapter as hContext.
+ auto a=static_cast<Adapter*>(ctx);
+ InterlockedIncrement(&a->presents);
+ if(p->Flags.Flip)InterlockedIncrement(&a->flipsRequested);
+ if(p->Flags.Blt)InterlockedIncrement(&a->blts);
  // VidPn owns flip timing. Never switch scanout while constructing DMA.
  // Mesa flushes rendering before pfnPresentCb for both present models.
- if(!p->Flags.Flip&&!p->Flags.Blt)return STATUS_NOT_SUPPORTED;
- return EmitDmaMarker(p);
+ const NTSTATUS status=(p->Flags.Flip||p->Flags.Blt)?EmitDmaMarker(p):STATUS_NOT_SUPPORTED;
+ if(!NT_SUCCESS(status))InterlockedIncrement(&a->presentErrors);
+ return status;
 }
 static NTSTATUS RenderDdi(HANDLE,DXGKARG_RENDER* p){
  return EmitDmaMarker(p);

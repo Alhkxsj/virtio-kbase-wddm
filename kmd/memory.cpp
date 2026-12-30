@@ -25,6 +25,16 @@ static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
   TraceReg(L"TraceSelections",a->selections);
   TraceReg(L"TraceFreedPrimary",a->freedPrimary);
   TraceReg(L"TraceFailedFlips",a->failedFlips);
+  TraceReg(L"TraceNonzeroAddresses",ReadNoFence(&a->nonzeroAddresses));
+  TraceReg(L"TracePresents",ReadNoFence(&a->presents));
+  TraceReg(L"TraceBlts",ReadNoFence(&a->blts));
+  TraceReg(L"TraceFlipsRequested",ReadNoFence(&a->flipsRequested));
+  TraceReg(L"TracePresentErrors",ReadNoFence(&a->presentErrors));
+  TraceReg(L"TraceRejectedImages",a->rejectedImages);
+  TraceReg(L"TraceRejectedFormat",a->rejectedFormat);
+  TraceReg(L"TracePrimaryQueries",a->primaryQueries);
+  TraceReg(L"TraceSurfaceErrors",a->surfaceErrors);
+  TraceReg(L"TraceLastSurfaceError",a->lastSurfaceError);
   TraceReg(L"TraceStandardPrimaries",a->standardPrimaries);
   TraceReg(L"TraceClientPrimaries",a->clientPrimaries);
   TraceReg(L"TraceAddressedVsync",ReadNoFence(&a->addressedVsync));
