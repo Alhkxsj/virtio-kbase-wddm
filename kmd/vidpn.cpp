@@ -1,4 +1,5 @@
 #include "vkb.h"
+#include "pinned_mode.h"
 static NTSTATUS Relations(PVOID,DXGK_CHILD_DESCRIPTOR* children,ULONG bytes){
  TraceReg(L"TraceRel",bytes);
  if(bytes<2*sizeof(*children))return STATUS_BUFFER_TOO_SMALL;
@@ -56,26 +57,6 @@ static NTSTATUS Topology(Adapter*a,D3DKMDT_HVIDPN h,const DXGK_VIDPN_INTERFACE**
  ti->pfnReleasePathInfo(t,path);
  return valid?STATUS_SUCCESS:STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
 }
-static bool SourceHasPinnedMode(const DXGK_VIDPN_INTERFACE* v,D3DKMDT_HVIDPN vidpn){
- D3DKMDT_HVIDPNSOURCEMODESET set{};
- const DXGK_VIDPNSOURCEMODESET_INTERFACE* i=nullptr;
- if(!NT_SUCCESS(v->pfnAcquireSourceModeSet(vidpn,0,&set,&i)))return false;
- const D3DKMDT_VIDPN_SOURCE_MODE* pinned=nullptr;
- const bool hasPinned=NT_SUCCESS(i->pfnAcquirePinnedModeInfo(set,&pinned))&&pinned!=nullptr;
- if(pinned)i->pfnReleaseModeInfo(set,pinned);
- v->pfnReleaseSourceModeSet(vidpn,set);
- return hasPinned;
-}
-static bool TargetHasPinnedMode(const DXGK_VIDPN_INTERFACE* v,D3DKMDT_HVIDPN vidpn){
- D3DKMDT_HVIDPNTARGETMODESET set{};
- const DXGK_VIDPNTARGETMODESET_INTERFACE* i=nullptr;
- if(!NT_SUCCESS(v->pfnAcquireTargetModeSet(vidpn,0,&set,&i)))return false;
- const D3DKMDT_VIDPN_TARGET_MODE* pinned=nullptr;
- const bool hasPinned=NT_SUCCESS(i->pfnAcquirePinnedModeInfo(set,&pinned))&&pinned!=nullptr;
- if(pinned)i->pfnReleaseModeInfo(set,pinned);
- v->pfnReleaseTargetModeSet(vidpn,set);
- return hasPinned;
-}
 static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
  auto* a=(Adapter*)ctx;
  u32 w=a->dispW?a->dispW:1280u,h=a->dispH?a->dispH:720u;
@@ -83,8 +64,19 @@ static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
  const DXGK_VIDPN_INTERFACE* v;
  auto s=Topology(a,vidpn,&v,&count);
  if(!NT_SUCCESS(s)||!count)return s;
- const bool skipSource=(p->EnumPivotType==D3DKMDT_EPT_VIDPNSOURCE&&p->EnumPivot.VidPnSourceId==0)||
-  SourceHasPinnedMode(v,vidpn);
+ // Check both ends before replacing either set.
+ bool skipSource=p->EnumPivotType==D3DKMDT_EPT_VIDPNSOURCE&&p->EnumPivot.VidPnSourceId==0;
+ if(!skipSource){
+  s=QueryPinnedMode<D3DKMDT_HVIDPNSOURCEMODESET,DXGK_VIDPNSOURCEMODESET_INTERFACE,
+   D3DKMDT_VIDPN_SOURCE_MODE>(vidpn,v->pfnAcquireSourceModeSet,v->pfnReleaseSourceModeSet,skipSource);
+  if(!NT_SUCCESS(s))return s;
+ }
+ bool skipTarget=p->EnumPivotType==D3DKMDT_EPT_VIDPNTARGET&&p->EnumPivot.VidPnTargetId==0;
+ if(!skipTarget){
+  s=QueryPinnedMode<D3DKMDT_HVIDPNTARGETMODESET,DXGK_VIDPNTARGETMODESET_INTERFACE,
+   D3DKMDT_VIDPN_TARGET_MODE>(vidpn,v->pfnAcquireTargetModeSet,v->pfnReleaseTargetModeSet,skipTarget);
+  if(!NT_SUCCESS(s))return s;
+ }
  if(!skipSource){
   const DXGK_VIDPNSOURCEMODESET_INTERFACE* i;
   D3DKMDT_HVIDPNSOURCEMODESET set;
@@ -109,8 +101,6 @@ static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
   }
   if(!NT_SUCCESS(s))return s;
  }
- const bool skipTarget=(p->EnumPivotType==D3DKMDT_EPT_VIDPNTARGET&&p->EnumPivot.VidPnTargetId==0)||
-  TargetHasPinnedMode(v,vidpn);
  if(!skipTarget){
   const DXGK_VIDPNTARGETMODESET_INTERFACE* i;
   D3DKMDT_HVIDPNTARGETMODESET set;
