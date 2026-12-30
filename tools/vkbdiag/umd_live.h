@@ -57,6 +57,7 @@ inline HRESULT APIENTRY LiveAllocate(HANDLE,D3DDDICB_ALLOCATE* p){
  auto& info=p->pAllocationInfo2[0];
  auto* priv=static_cast<const VkbAllocPriv*>(info.pPrivateDriverData);
  if(!priv||info.PrivateDriverDataSize<sizeof(VkbAllocPriv))return E_INVALIDARG;
+ if(info.Flags.Primary!=priv->primary||(priv->primary&&info.VidPnSourceId!=priv->vidPnSourceId))return E_INVALIDARG;
  const bool shared=priv->kind==VKB_ALLOC_SHARED_DMAHEAP;
  const bool arena=priv->kind==VKB_ALLOC_ARENA_BO;
 

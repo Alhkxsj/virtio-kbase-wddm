@@ -71,6 +71,7 @@ void APIENTRY create(H h,const D3D11DDIARG_CREATERESOURCE* p,R r,D3D10DDI_HRTRES
  v.primary=p->pPrimaryDesc?1u:0u;
  if(shared&&!vkb::valid(v))return d.fail(E_INVALIDARG);
  D3DDDI_ALLOCATIONINFO2 i{};i.pPrivateDriverData=&v;i.PrivateDriverDataSize=sizeof v;
+ if(p->pPrimaryDesc){i.Flags.Primary=1;i.VidPnSourceId=p->pPrimaryDesc->VidPnSourceId;}
  D3DDDICB_ALLOCATE a{};a.hResource=rt.handle;a.NumAllocations=1;a.pAllocationInfo2=&i;
  HRESULT hr=d.cb->pfnAllocateCb(d.rt,&a);
  if(FAILED(hr)||!i.hAllocation)return d.fail(FAILED(hr)?hr:E_FAIL);
