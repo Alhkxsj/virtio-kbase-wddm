@@ -130,7 +130,7 @@ static NTSTATUS Remove(PVOID ctx){
   FreeAll(a);
   while(!IsListEmpty(&a->devices)){
    auto d=CONTAINING_RECORD(a->devices.Flink,VkbDevice,link);
-   CloseOpens(d);DropDevice(d);
+   CloseOpens(d);d->refCount=1;DropDevice(d);
   }
  }
  ExFreePool(a);return STATUS_SUCCESS;
@@ -140,9 +140,11 @@ static NTSTATUS Power(PVOID ctx,ULONG uid,DEVICE_POWER_STATE state,POWER_ACTION)
  if(state==PowerDeviceD0)return Restart(ctx);
  return Stop(ctx);
 }
-static NTSTATUS StopAndRelease(PVOID ctx,D3DDDI_VIDEO_PRESENT_TARGET_ID,DXGK_DISPLAY_INFORMATION* info){
+static NTSTATUS StopAndRelease(PVOID,D3DDDI_VIDEO_PRESENT_TARGET_ID,DXGK_DISPLAY_INFORMATION* info){
  if(info)RtlZeroMemory(info,sizeof(*info));
- return Stop(ctx);
+ // VirtIO-GPU has no linear physical POST framebuffer to hand back to BasicDisplay;
+ // returning STATUS_NOT_SUPPORTED tells dxgkrnl to fall back cleanly to DxgkDdiStopDevice.
+ return STATUS_NOT_SUPPORTED;
 }
 static NTSTATUS SysDisplayEnable(PVOID,D3DDDI_VIDEO_PRESENT_TARGET_ID,PDXGKARG_SYSTEM_DISPLAY_ENABLE_FLAGS,UINT*,UINT*,D3DDDIFORMAT*){
  return STATUS_UNSUCCESSFUL;
@@ -549,6 +551,7 @@ static SIZE_T GetRootPtSize(HANDLE,DXGKARG_GETROOTPAGETABLESIZE* p){
  return bytes;
 }
 void InstallAdapter(DRIVER_INITIALIZATION_DATA& d){
+ KeInitializeSpinLock(&registryLock);
  d.DxgkDdiAddDevice=Add;d.DxgkDdiStartDevice=Start;d.DxgkDdiStopDevice=Stop;
  d.DxgkDdiStopDeviceAndReleasePostDisplayOwnership=StopAndRelease;
  d.DxgkDdiSystemDisplayEnable=SysDisplayEnable;d.DxgkDdiSystemDisplayWrite=SysDisplayWrite;

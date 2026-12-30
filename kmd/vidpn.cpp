@@ -153,7 +153,8 @@ void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
  p->IsVidPnSupported=!p->hDesiredVidPn||NT_SUCCESS(Topology((Adapter*)a,p->hDesiredVidPn,&v,&count));return STATUS_SUCCESS;};
  d.DxgkDdiRecommendFunctionalVidPn=[](HANDLE,const DXGKARG_RECOMMENDFUNCTIONALVIDPN*)->NTSTATUS{return STATUS_GRAPHICS_NO_RECOMMENDED_FUNCTIONAL_VIDPN;};
  d.DxgkDdiEnumVidPnCofuncModality=Modes;
- d.DxgkDdiCommitVidPn=[](HANDLE,const DXGKARG_COMMITVIDPN* p)->NTSTATUS{return p->AffectedVidPnSourceId==0?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
+ d.DxgkDdiCommitVidPn=[](HANDLE,const DXGKARG_COMMITVIDPN* p)->NTSTATUS{
+  return (p&&(p->AffectedVidPnSourceId==0||p->AffectedVidPnSourceId==D3DDDI_ID_ALL))?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
  d.DxgkDdiUpdateActiveVidPnPresentPath=[](HANDLE,const DXGKARG_UPDATEACTIVEVIDPNPRESENTPATH* p)->NTSTATUS{
   return (p&&p->VidPnPresentPathInfo.VidPnSourceId==0&&p->VidPnPresentPathInfo.VidPnTargetId==0)?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
  d.DxgkDdiQueryVidPnHWCapability=[](HANDLE,DXGKARG_QUERYVIDPNHWCAPABILITY* p)->NTSTATUS{
