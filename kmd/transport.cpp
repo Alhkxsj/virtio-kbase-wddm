@@ -114,10 +114,25 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
   if(a->fault||q.length<sizeof(Header)||rsp->fence!=h->fence||!VkbRetirePrefix(a,h->fence))return false;
   return rsp->type==expect;
  }
- {
+ // Stop new submissions before any slow diagnostic registry writes.
+ InterlockedExchange(&a->fault,1);
+ if(KeGetCurrentIrql()==PASSIVE_LEVEL){
   ULONG tType=h->type,tCtx=h->ctx,tAvail=q.avail,tUsed=q.used;
   ULONG tRingUsed=*(volatile USHORT*)(p+8194);
-  ULONG tCmd=(h->type==0x207&&bytes>=sizeof(Pair)+sizeof(Cmd))?((const Cmd*)(p+12288+sizeof(Pair)))->cmd:0xffffffffu;
+  // Snapshot the submitted copy, not caller memory. Only read CSF fields
+  // when both the transport buffer and the embedded command cover them.
+  ULONG tCmd=0xffffffffu,flags=0xffffffffu,entries=0;
+  if(h->type==0x207&&bytes>=sizeof(Pair)+sizeof(Cmd)){
+   const auto* command=reinterpret_cast<const Cmd*>(p+12288+sizeof(Pair));
+   tCmd=command->cmd;
+   if(tCmd==14&&command->len>=sizeof(Cmd)+2*sizeof(ULONG)&&
+      command->len<=bytes-sizeof(Pair)){
+    RtlCopyMemory(&flags,command+1,sizeof(flags));
+    RtlCopyMemory(&entries,reinterpret_cast<const UCHAR*>(command+1)+sizeof(flags),sizeof(entries));
+   }
+  }
+  TraceReg(L"LastTimeoutSubmitFlags",flags);
+  TraceReg(L"LastTimeoutSubmitEntries",entries);
   RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutType",REG_DWORD,&tType,sizeof(tType));
   RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutCtx",REG_DWORD,&tCtx,sizeof(tCtx));
   RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutCmd",REG_DWORD,&tCmd,sizeof(tCmd));
@@ -125,7 +140,7 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
   RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutUsed",REG_DWORD,&tUsed,sizeof(tUsed));
   RtlWriteRegistryValue(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",L"LastTimeoutRingUsed",REG_DWORD,&tRingUsed,sizeof(tRingUsed));
  }
- InterlockedExchange(&a->fault,1);return false;
+ return false;
 }
 bool TransferCursor(Adapter*a,void* req,ULONG bytes){
  auto& q=a->q[1];if(a->fault||!q.data||!req||bytes<sizeof(Header)||bytes>4096)return false;

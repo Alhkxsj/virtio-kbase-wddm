@@ -46,6 +46,10 @@ jobs:
             $hash,$file=$row -split '  '
             if((Get-FileHash $file).Hash -ne $hash){throw $file}
           }
+          $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path ./install-test.ps1).Path, [ref]$null, [ref]$errors)
+          if($errors.Count){throw ($errors -join [Environment]::NewLine)}
           $c=Import-Certificate -FilePath vkbase.cer -CertStoreLocation Cert:\LocalMachine\Root
           try{
             foreach($f in 'vkbase_kmd.sys','vkbdiag.exe','vkbase_umd11.dll','vkbase.cat'){

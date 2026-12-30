@@ -1,6 +1,7 @@
-param([Parameter(Mandatory)][string]$Thumbprint,[switch]$DisposableOverlay,[switch]$Uninstall)
+param([Parameter(Mandatory)][string]$Thumbprint,[switch]$DisposableOverlay,[switch]$Uninstall,[switch]$StageOnly)
 $ErrorActionPreference='Stop'
 if(!$DisposableOverlay -or $env:PROCESSOR_ARCHITECTURE -ne 'ARM64'){throw 'Only for an ARM64 disposable overlay'}
+if($StageOnly -and $Uninstall){throw 'StageOnly cannot uninstall drivers'}
 Set-Location $PSScriptRoot
 $c=Get-PfxCertificate ./vkbase.cer
 if($Thumbprint -ne $c.Thumbprint){throw 'Unexpected signing identity'}
@@ -33,6 +34,12 @@ foreach($row in Get-Content vkbase.inf){
  if($t -match '^\[(.+)\]$'){$inFiles=($Matches[1] -eq 'SourceDisksFiles');continue}
  if($inFiles -and $t -match '^([a-z0-9_.-]+)=1$' -and !$verified[$Matches[1]]){throw "Missing checksum: $t"}
 }
+# Never detach an active display driver during first-boot provisioning.
+if($StageOnly){
+ $gpu=Get-CimInstance Win32_PnPEntity -Filter 'Present = TRUE' -ErrorAction Stop |
+  Where-Object { $_.DeviceID -like 'PCI\VEN_1AF4&DEV_1050*' }
+ if($gpu){throw 'Shut down and boot this overlay with RAMFB only before staging'}
+}
 # Stripped ARM64 images may lack the TrustedPublisher store. Opening it
 # read/write creates it if absent. Keep the old driver until trust is ready.
 foreach($s in 'TrustedPublisher','Root'){
@@ -44,6 +51,12 @@ foreach($s in 'TrustedPublisher','Root'){
  } finally {
   $store.Close()
  }
+}
+if($StageOnly){
+ pnputil /add-driver vkbase.inf
+ if($LASTEXITCODE -notin 0,3010){throw "Staging failed ($LASTEXITCODE)"}
+ Write-Output 'Driver staged. Shut down fully before switching from RAMFB to Kbase.'
+ return
 }
 RemoveVkbaseDriver
 pnputil /add-driver vkbase.inf /install
