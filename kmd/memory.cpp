@@ -17,6 +17,10 @@ static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
   TraceReg(L"TraceFault",ReadNoFence(&a->fault));
   TraceReg(L"TraceStops",a->stops);
   TraceReg(L"TraceVisible",a->visible?1u:0u);
+  TraceReg(L"TraceCommits",ReadNoFence(&a->commits));
+  TraceReg(L"TraceCommitPrimaries",ReadNoFence(&a->commitPrimaries));
+  TraceReg(L"TraceShowCalls",ReadNoFence(&a->showCalls));
+  TraceReg(L"TraceHideCalls",ReadNoFence(&a->hideCalls));
   TraceReg(L"TraceAddresses",ReadNoFence(&a->addressCalls));
   TraceReg(L"TraceSelections",a->selections);
   TraceReg(L"TraceFreedPrimary",a->freedPrimary);

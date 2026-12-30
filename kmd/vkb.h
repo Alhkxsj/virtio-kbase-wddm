@@ -74,6 +74,7 @@ struct Adapter {
  VkbAlloc* activePrimary;
  // Sample under DeviceLock on diagnostic requests, never write the registry from DIRQL.
  volatile LONG addressCalls,vsyncCalls;
+ volatile LONG commits,commitPrimaries,showCalls,hideCalls;
  ULONG selections,freedPrimary,stops,failedFlips;
  PVOID volatile pendingFlip;
  volatile LONG flipPending,workerStop,vsyncEnabled;

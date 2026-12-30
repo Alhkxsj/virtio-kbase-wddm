@@ -95,11 +95,12 @@ static NTSTATUS CheckModes(const DXGK_VIDPN_INTERFACE* v,D3DKMDT_HVIDPN vidpn,u3
  }
  return STATUS_SUCCESS;
 }
-static NTSTATUS ValidateVidPn(Adapter* a,D3DKMDT_HVIDPN vidpn){
+static NTSTATUS ValidateVidPn(Adapter* a,D3DKMDT_HVIDPN vidpn,bool* connected=nullptr){
  const DXGK_VIDPN_INTERFACE* v;
  SIZE_T count=0;
  auto s=Topology(a,vidpn,&v,&count);
  if(!NT_SUCCESS(s)||!count)return s;
+ if(connected)*connected=true;
  bool source=false,target=false;
  return CheckModes(v,vidpn,a->dispW?a->dispW:1280u,a->dispH?a->dispH:720u,source,target);
 }
@@ -161,12 +162,29 @@ static NTSTATUS Modes(HANDLE ctx,const DXGKARG_ENUMVIDPNCOFUNCMODALITY* p){
  return STATUS_SUCCESS;
 }
 static NTSTATUS SetVisibility(HANDLE h,const DXGKARG_SETVIDPNSOURCEVISIBILITY* p){
- if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
+ if(!h||!p||(p->VidPnSourceId!=0&&p->VidPnSourceId!=D3DDDI_ID_ALL))return STATUS_INVALID_PARAMETER;
  auto* a=(Adapter*)h;
  if(KeGetCurrentIrql()>APC_LEVEL)return STATUS_INVALID_DEVICE_STATE;
  AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
  DeviceLock guard(a);
+ InterlockedIncrement(p->Visible?&a->showCalls:&a->hideCalls);
  return SetScanoutVisibility(a,p->Visible!=FALSE)?STATUS_SUCCESS:STATUS_IO_DEVICE_ERROR;
+}
+static NTSTATUS SelectPrimary(Adapter* a,HANDLE token){
+ AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
+ {
+  DeviceLock guard(a);
+  auto al=Allocation(a,token);
+  if(!al||!al->primary||!al->dxgiFormat)return STATUS_INVALID_PARAMETER;
+  if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
+  if(!EnsureScanout(a,al))return STATUS_DEVICE_NOT_READY;
+  if(a->visible){
+   if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;
+  }
+  InterlockedExchangePointer(&a->pendingFlip,nullptr);
+  SetActivePrimary(a,al);
+ }
+ return STATUS_SUCCESS;
 }
 static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
  if(!p||p->VidPnSourceId!=0)return STATUS_INVALID_PARAMETER;
@@ -177,20 +195,7 @@ static NTSTATUS SetAddress(HANDLE h,const DXGKARG_SETVIDPNSOURCEADDRESS* p){
   SignalFlip(a,p->hAllocation);
   return STATUS_SUCCESS;
  }
- AdapterPin lifetime(a);if(!lifetime.a)return STATUS_DELETE_PENDING;
- {
-  DeviceLock guard(a);
-  auto al=Allocation(a,p->hAllocation);
-  if(!al||!al->primary||!al->dxgiFormat)return STATUS_INVALID_PARAMETER;
-  InterlockedExchangePointer(&a->pendingFlip,nullptr);
-  if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
-  if(!EnsureScanout(a,al))return STATUS_DEVICE_NOT_READY;
-  if(a->visible){
-   if(!ApplyScanout(a,al,true))return STATUS_IO_DEVICE_ERROR;
-  }
-  SetActivePrimary(a,al);
- }
- return STATUS_SUCCESS;
+ return SelectPrimary(a,p->hAllocation);
 }
 static NTSTATUS CtrlIrq(HANDLE h,DXGK_INTERRUPT_TYPE type,BOOLEAN enable){
  auto* a=(Adapter*)h;
@@ -215,7 +220,13 @@ void InstallVidpn(DRIVER_INITIALIZATION_DATA& d){
   if(!ctx||!p)return STATUS_INVALID_PARAMETER;
   if(p->AffectedVidPnSourceId!=0&&p->AffectedVidPnSourceId!=D3DDDI_ID_ALL)return STATUS_NOT_SUPPORTED;
   if(p->Flags.PathPoweredOff||!p->hFunctionalVidPn)return STATUS_SUCCESS;
-  return ValidateVidPn((Adapter*)ctx,p->hFunctionalVidPn);};
+  auto* a=static_cast<Adapter*>(ctx);
+  InterlockedIncrement(&a->commits);
+  bool connected=false;
+  auto status=ValidateVidPn(a,p->hFunctionalVidPn,&connected);
+  if(!NT_SUCCESS(status)||!connected||!p->hPrimaryAllocation)return status;
+  InterlockedIncrement(&a->commitPrimaries);
+  return SelectPrimary(a,p->hPrimaryAllocation);};
  d.DxgkDdiUpdateActiveVidPnPresentPath=[](HANDLE,const DXGKARG_UPDATEACTIVEVIDPNPRESENTPATH* p)->NTSTATUS{
   return (p&&ValidPath(p->VidPnPresentPathInfo))?STATUS_SUCCESS:STATUS_NOT_SUPPORTED;};
  d.DxgkDdiQueryVidPnHWCapability=[](HANDLE,DXGKARG_QUERYVIDPNHWCAPABILITY* p)->NTSTATUS{
