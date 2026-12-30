@@ -25,3 +25,14 @@ Windows kernel patches and active trampolines. This proves early graphics
 and OS loader activity, not the specific GOP handle, desktop, or KMD binding.
 Never bake these BAR addresses into the driver.
 Repeat 2560 MiB boot reached 58,869,760 guest read bytes and 51,712 written. Host memory guard requested QMP quit at 641 MiB MemAvailable. SHUTDOWN reason host-qmp-quit.
+
+### Experimental cursor and virtual scanline
+
+The default remains the software pointer. Setting the DWORD
+`HKLM\SYSTEM\CurrentControlSet\Services\vkbase\Parameters\HardwareCursor`
+to 1 before starting the adapter enables the 64×64 color cursor path. Use only
+on a test guest with a QEMU display frontend that draws guest cursors. Verify
+alpha, hotspot, hide/show, screen edges and a device restart. Remove the value
+and restart the adapter to revert. Cursor diagnostics refuse to move a live pointer.
+GetScanLine estimates the advertised 60 Hz raster from interrupt time, including
+30 blank lines. It does not measure host panel timing or generate a VSync interrupt.

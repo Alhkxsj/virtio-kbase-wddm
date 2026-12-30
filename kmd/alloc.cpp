@@ -493,10 +493,16 @@ static NTSTATUS RenderDdi(HANDLE,DXGKARG_RENDER* p){
  return EmitDmaMarker(p);
 }
 static NTSTATUS PatchDdi(HANDLE,const DXGKARG_PATCH*){return STATUS_SUCCESS;}
-static NTSTATUS GetScanLineDdi(HANDLE,DXGKARG_GETSCANLINE* p){
- if(!p||p->VidPnTargetId!=0)return STATUS_INVALID_PARAMETER;
- p->InVerticalBlank=FALSE;
- p->ScanLine=0;
+static NTSTATUS GetScanLineDdi(HANDLE ctx,DXGKARG_GETSCANLINE* p){
+ if(!ctx||!p||p->VidPnTargetId!=0)return STATUS_INVALID_PARAMETER;
+ auto a=static_cast<Adapter*>(ctx);
+ if(!a->online||a->fault)return STATUS_DEVICE_NOT_READY;
+ const u32 height=ReadUInt32NoFence(&a->dispH);
+ if(!height)return STATUS_DEVICE_NOT_READY;
+ ULONGLONG counter=0;
+ const u32 line=VirtualLine(KeQueryInterruptTimePrecise(&counter),height);
+ p->InVerticalBlank=line>=height?TRUE:FALSE;
+ p->ScanLine=line>=height?0u:line;
  return STATUS_SUCCESS;
 }
 void InstallAlloc(DRIVER_INITIALIZATION_DATA& d){

@@ -1,16 +1,19 @@
 #include "vkb.h"
 #include <ntstrsafe.h>
 static volatile LONG gDebugTrace=0;
-void InitDebugTrace(){
+static bool ReadOption(PCWSTR name){
  ULONG val=0,def=0;
  RTL_QUERY_REGISTRY_TABLE tbl[2]={};
  tbl[0].Flags=RTL_QUERY_REGISTRY_DIRECT|RTL_QUERY_REGISTRY_TYPECHECK;
- tbl[0].Name=L"DebugTrace";
+ tbl[0].Name=name;
  tbl[0].EntryContext=&val;
  tbl[0].DefaultType=(REG_DWORD<<RTL_QUERY_REGISTRY_TYPECHECK_SHIFT)|REG_DWORD;
  tbl[0].DefaultData=&def;
  tbl[0].DefaultLength=sizeof(def);
- if(NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",tbl,nullptr,nullptr))&&val){
+ return NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",tbl,nullptr,nullptr))&&val!=0;
+}
+void InitDebugTrace(){
+ if(ReadOption(L"DebugTrace")){
   InterlockedExchange(&gDebugTrace,1);
  }
 }
@@ -48,6 +51,7 @@ static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  auto a=(Adapter*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Adapter),'abkV');
  if(!a)return STATUS_INSUFFICIENT_RESOURCES;
  InitializeListHead(&a->devices);InitializeListHead(&a->allocations);
+ a->cursorEnabled=ReadOption(L"HardwareCursor");
  a->nextCtxId=1;a->shmemSlotMask[0]=1;
  ExInitializeRundownProtection(&a->users);
  KeInitializeSpinLock(&a->fenceLock);
@@ -167,6 +171,10 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    c->HighestAcceptableAddress.QuadPart=MAXLONGLONG;
    c->PreemptionCaps.GraphicsPreemptionGranularity=D3DKMDT_GRAPHICS_PREEMPTION_NONE;
    c->PreemptionCaps.ComputePreemptionGranularity=D3DKMDT_COMPUTE_PREEMPTION_NONE;
+   if(a->cursorEnabled){
+    c->MaxPointerWidth=c->MaxPointerHeight=cursorEdge;
+    c->PointerCaps.Color=1;
+   }
    c->FlipCaps.FlipOnVSyncMmIo=TRUE;
    c->MaxQueuedFlipOnVSync=1;
    c->MemoryManagementCaps.VirtualAddressingSupported=1;

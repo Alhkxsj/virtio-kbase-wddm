@@ -33,9 +33,10 @@ NTSTATUS Init(Adapter*a){
   q.notify=ULONG(offset);
   Write16(c+26,0);if(Read16(c+26))return fail;
   PHYSICAL_ADDRESS hi;hi.QuadPart=MAXLONGLONG;
-  q.data=(PUCHAR)MmAllocateContiguousMemory(20480,hi);
+  const ULONG bytes=20480u+(i==1&&a->cursorEnabled?cursorBytes:0u);
+  q.data=(PUCHAR)MmAllocateContiguousMemory(bytes,hi);
   if(!q.data)return STATUS_INSUFFICIENT_RESOURCES;
-  RtlZeroMemory(q.data,20480);
+  RtlZeroMemory(q.data,bytes);
   KeInitializeEvent(&q.done,NotificationEvent,FALSE);
   for(int j=0;j<3;j++){
    u64 pa=Phys(q.data+4096*j);
@@ -60,6 +61,7 @@ void Shutdown(Adapter*a){
  }
  for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
  for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}
+ a->cursorId=0;a->cursorVisible=false;
  a->common=nullptr;a->context=a->blob=false;SetActivePrimary(a,nullptr);InterlockedExchangePointer(&a->pendingFlip,nullptr);a->flipPending=0;
 }
 void Drain(Adapter*a,Queue&q){

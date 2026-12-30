@@ -21,9 +21,9 @@ static NTSTATUS Child(PVOID,DXGK_CHILD_STATUS* c,BOOLEAN){
 }
 static D3DKMDT_VIDEO_SIGNAL_INFO Signal(u32 w,u32 h){
  D3DKMDT_VIDEO_SIGNAL_INFO s{};
- u32 tw=w+160,th=h+30;
+ u32 tw=w+160,th=h+blankLines;
  s.VideoStandard=D3DKMDT_VSS_OTHER;s.TotalSize={tw,th};s.ActiveSize={w,h};
- s.VSyncFreq={60,1};s.HSyncFreq={th*60,1};s.PixelRate=u64(tw)*th*60;
+ s.VSyncFreq={refreshHz,1};s.HSyncFreq={th*refreshHz,1};s.PixelRate=u64(tw)*th*refreshHz;
  s.ScanLineOrdering=D3DDDI_VSSLO_PROGRESSIVE;return s;
 }
 static NTSTATUS MonitorModes(HANDLE ctx,const DXGKARG_RECOMMENDMONITORMODES* p){

@@ -127,6 +127,7 @@ bool RunScanoutTest(Adapter*a,u32 count,u32* completed,u64* lastVa,u32* lastRes)
  return TestScanoutSequence(a,count,completed,lastVa,lastRes);
 }
 bool RunCursorTest(Adapter*a,u32 count,u32* completed){
+ if(a->cursorEnabled&&a->cursorVisible)return false;
  if(!count||count>50000||!a->online||a->fault)return false;
  u32 done=0;
  for(u32 i=0;i<count;i++){

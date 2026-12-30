@@ -27,6 +27,7 @@ jobs:
       - run: g++ -std=c++17 -Wall -Wextra -Werror tests/scanout_sequence.cpp -o scanout && ./scanout
       - run: g++ -std=c++17 -Wall -Wextra -Werror tests/dma_reply.cpp -o dma && ./dma
       - run: g++ -std=c++17 -Wall -Wextra -Werror tests/dma_marker.cpp -o marker && ./marker
+      - run: g++ -std=c++17 -Wall -Wextra -Werror tests/display_math.cpp -o display && ./display
       - run: cc -std=c11 -Wall -Werror tests/abi_c.c -o abi-c && ./abi-c
   build-wddm-arm64:
     runs-on: windows-2025
