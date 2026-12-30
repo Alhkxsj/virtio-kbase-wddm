@@ -1,7 +1,7 @@
 #include "vkb.h"
 #include <ntstrsafe.h>
 static volatile LONG gDebugTrace=0;
-static bool ReadOption(PCWSTR name){
+static bool ReadOption(PWSTR name){
  ULONG val=0,def=0;
  RTL_QUERY_REGISTRY_TABLE tbl[2]={};
  tbl[0].Flags=RTL_QUERY_REGISTRY_DIRECT|RTL_QUERY_REGISTRY_TYPECHECK;
@@ -13,7 +13,8 @@ static bool ReadOption(PCWSTR name){
  return NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,L"vkbase\\Parameters",tbl,nullptr,nullptr))&&val!=0;
 }
 void InitDebugTrace(){
- if(ReadOption(L"DebugTrace")){
+ WCHAR name[]=L"DebugTrace";
+ if(ReadOption(name)){
   InterlockedExchange(&gDebugTrace,1);
  }
 }
@@ -51,7 +52,8 @@ static NTSTATUS Add(PDEVICE_OBJECT p, PVOID* out){
  auto a=(Adapter*)ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Adapter),'abkV');
  if(!a)return STATUS_INSUFFICIENT_RESOURCES;
  InitializeListHead(&a->devices);InitializeListHead(&a->allocations);
- a->cursorEnabled=ReadOption(L"HardwareCursor");
+ WCHAR option[]=L"HardwareCursor";
+ a->cursorEnabled=ReadOption(option);
  a->nextCtxId=1;a->shmemSlotMask[0]=1;
  ExInitializeRundownProtection(&a->users);
  KeInitializeSpinLock(&a->fenceLock);
