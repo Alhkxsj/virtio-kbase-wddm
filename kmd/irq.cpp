@@ -19,7 +19,9 @@ static void Dpc(PVOID ctx){
   // Split avail.flags stays zero. Recheck both rings before leaving.
   KeMemoryBarrier();
   for(auto& q:a->q)Drain(a,q);
- }while(a->pending);
+  // A DIRQL display wake can coalesce with this DPC without setting
+  // the queue IRQ bit. Recheck both before leaving the worker asleep.
+ }while(a->pending||a->flipPending);
  a->dx.DxgkCbNotifyDpc(a->dx.DeviceHandle);
 }
 void InstallIrq(DRIVER_INITIALIZATION_DATA& d){

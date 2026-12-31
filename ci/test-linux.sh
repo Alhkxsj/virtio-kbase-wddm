@@ -4,9 +4,10 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 host=${1:-../virtio-kbase}
+sed '/^#include/d;/^void InstallIrq/,$d' kmd/irq.cpp > "$tmp/irq_body.inc"
 for cxx in g++ clang++; do
- for test in umd_layout panvk_host pinned_mode scanout_sequence dma_reply dma_marker display_math residency fence_queue flip_mailbox; do
-  "$cxx" -std=c++17 -O2 -Wall -Wextra -Werror -pthread -fsanitize=undefined -fsanitize-undefined-trap-on-error "tests/$test.cpp" -o "$tmp/$test"
+ for test in umd_layout panvk_host pinned_mode scanout_sequence dma_reply dma_marker display_math residency fence_queue flip_mailbox irq_recheck; do
+  "$cxx" -std=c++17 -O2 -I"$tmp" -Wall -Wextra -Werror -pthread -fsanitize=undefined -fsanitize-undefined-trap-on-error "tests/$test.cpp" -o "$tmp/$test"
   "$tmp/$test"
   echo "$cxx $test OK"
  done
