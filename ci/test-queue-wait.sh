@@ -25,6 +25,7 @@ constexpr int Executive=0,KernelMode=0,FALSE=0,STATUS_SUCCESS=0;
 static u64 now,finish,resetAt;
 static int diagnostics;
 static int kicks;
+static bool drainAtDeadline;
 u64 KeQueryInterruptTime(){return now;}
 static Adapter *adapter;
 static Queue *pending;
@@ -59,12 +60,19 @@ void publish(){
 }
 int KeWaitForSingleObject(int*done,int,int,int,LARGE_INTEGER*d){
  if(!*done)now-=d->QuadPart;
+ if(drainAtDeadline){
+  // DPC owns the ring at expiry, then returns it without finding a used entry.
+  if(now==150000000ULL)pending->active=2;
+  if(now==150010000ULL)pending->active=1;
+ }
  if(resetAt&&now>=resetAt)adapter->fault=1;
  if(pending&&now>=finish)publish();
  return !*done;
 }
 int ReadNoFence(int*p){return *p;}
-void Write16(int*,int id){assert(id==int(pending==&adapter->q[1]));++kicks;}
+void Write16(int*,int id){assert(id==int(pending==&adapter->q[1]));++kicks;
+ if(drainAtDeadline&&kicks==3)finish=now+50000;
+}
 void InterlockedIncrement(int*p){++*p;}
 void KeClearEvent(int*p){*p=0;}
 u64 Phys(unsigned char*){return 0;}
@@ -146,6 +154,22 @@ int main(){
    assert(a.prefix==2&&q.avail==2);
   }
  }
+ // Miss both earlier notifications. Only a final kick after the DPC
+ // releases the descriptor can complete the original submission.
+ {
+  alignas(Header) unsigned char ring[20480]{};
+  Adapter a;
+  Queue& q=a.q[0];q.data=ring;
+  adapter=&a;pending=&q;
+  malformed=0;now=kicks=diagnostics=0;
+  finish=300000000ULL;drainAtDeadline=true;
+  Header h{};
+  assert(Transfer(&a,&h,sizeof h,0x1100));
+  assert(!a.fault&&q.avail==1&&q.used==1&&a.prefix==1);
+  assert(kicks==3&&a.controlRecoveries==1&&!diagnostics);
+  assert(now==150060000ULL);
+  drainAtDeadline=false;
+ }
  // TDR marks the adapter faulted before joining the display worker.
  // A blocked transfer must stop polling without recycling the descriptor,
  // re-notifying the host or logging a spurious transport timeout.
@@ -175,5 +199,5 @@ C
 for c in g++ clang++;do
  "$c" -I. -include initializer_list -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fsanitize-undefined-trap-on-error "$W/queue_wait.cpp" -o "$W/queue_waittest"
  "$W/queue_waittest"
- echo "$c 101 queue wait, drain and transfer cases OK"
+ echo "$c 102 queue wait, drain and transfer cases OK"
 done

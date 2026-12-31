@@ -130,20 +130,18 @@ static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout,bool* late=nullptr
   }
   if(ReadNoFence(&a->fault))return false;
   const u64 elapsed=KeQueryInterruptTime()-start;
-  const bool expired=elapsed>=timeout;
-  if(recovering){
-   if(elapsed-timeout>=2500000ULL||!ReadNoFence(&a->online))return false;
-   continue;
-  }
-  if(!expired&&(notifiedAgain||elapsed<10000000ULL))continue;
-  // Only ring the original descriptor. Never replay a BO/CSF command.
-  // At expiry allow 250 ms for a late completion (including a racing DPC).
-  const bool live=&q==&a->q[0]&&ReadNoFence(&a->online)&&!ReadNoFence(&a->fault);
-  if(expired){
-   if(!live||elapsed-timeout>=2500000ULL)return false;
-   recovering=true;
-  }
-  if(live&&ReadNoFence(&q.active)==1){
+  // Ring the original descriptor at most once per phase. A DPC may
+  // own it at expiry and return it unused. Keep the final kick pending
+  // until that handoff, without extending the 250 ms grace period.
+  if(elapsed>=timeout){
+   if(&q!=&a->q[0]||!ReadNoFence(&a->online)||elapsed-timeout>=2500000ULL)return false;
+   if(!recovering){
+    recovering=true;
+    notifiedAgain=false;
+   }
+  }else if(elapsed<10000000ULL)continue;
+  if(!notifiedAgain && &q==&a->q[0]&&ReadNoFence(&a->online)&&
+     ReadNoFence(&q.active)==1&&!ReadNoFence(&a->fault)){
    notifiedAgain=true;
    InterlockedIncrement(&a->controlRekicks);
    Write16(a->notify+q.notify,0);
