@@ -22,7 +22,8 @@ struct Queue{
 struct Adapter{u64 issued=0,prefix=0;Queue q[2];int online=1, fault=0,notify[1]{},controlRekicks=0,controlRecoveries=0;};
 struct LARGE_INTEGER{long long QuadPart;};
 constexpr int Executive=0,KernelMode=0,FALSE=0,STATUS_SUCCESS=0;
-static u64 now,finish;
+static u64 now,finish,resetAt;
+static int diagnostics;
 static int kicks;
 u64 KeQueryInterruptTime(){return now;}
 static Adapter *adapter;
@@ -33,7 +34,7 @@ int InterlockedCompareExchange(int*p,int next,int old){
  if(value==old)*p=next;
  return value;
 }
-void InterlockedExchange(int*p,int next){*p=next;}
+int InterlockedExchange(int*p,int next){int old=*p;*p=next;return old;}
 void KeMemoryBarrier(){}
 void KeSetEvent(int*p,int,int){*p=1;}
 void Drain(Adapter*,Queue&);
@@ -43,7 +44,8 @@ void publish(){
  if(adapter->issued){
   Header response{};
   response.type=malformed==7?0x1200:0x1100;
-  response.flags=1;
+  response.flags=malformed==9?0:1;
+  response.ctx=reinterpret_cast<Header*>(q.data+12288)->ctx+(malformed==10);
   response.fence=adapter->issued-(malformed==6);
   std::memcpy(q.data+16384,&response,sizeof(response));
  }
@@ -57,24 +59,25 @@ void publish(){
 }
 int KeWaitForSingleObject(int*done,int,int,int,LARGE_INTEGER*d){
  if(!*done)now-=d->QuadPart;
+ if(resetAt&&now>=resetAt)adapter->fault=1;
  if(pending&&now>=finish)publish();
  return !*done;
 }
 int ReadNoFence(int*p){return *p;}
-void Write16(int*,int id){assert(!id);++kicks;}
+void Write16(int*,int id){assert(id==int(pending==&adapter->q[1]));++kicks;}
 void InterlockedIncrement(int*p){++*p;}
 void KeClearEvent(int*p){*p=0;}
 u64 Phys(unsigned char*){return 0;}
 constexpr int PASSIVE_LEVEL=0, RTL_REGISTRY_SERVICES=0, REG_DWORD=0;
 int KeGetCurrentIrql(){return PASSIVE_LEVEL;}
 void TraceReg(const wchar_t*,ULONG){}
-void RtlWriteRegistryValue(int,const wchar_t*,const wchar_t*,int,ULONG*,size_t){}
+void RtlWriteRegistryValue(int,const wchar_t*,const wchar_t*,int,ULONG*,size_t){++diagnostics;}
 #define RtlCopyMemory std::memcpy
 #define RtlZeroMemory(p,n) std::memset(p,0,n)
 C
 sed -n '/^struct Desc /p' kmd/transport.cpp >>"$W/queue_wait.cpp"
 sed -n '/^bool VkbRetirePrefix/,/^}/p' kmd/fence.cpp >>"$W/queue_wait.cpp"
-sed -n '/^void Drain(/,/^}/p; /^static bool WaitForCompletion/,/^}/p; /^bool Transfer(/,/^}/p' kmd/transport.cpp >>"$W/queue_wait.cpp"
+sed -n '/^void Drain(/,/^}/p; /^static bool WaitForCompletion/,/^}/p; /^bool Transfer(/,/^}/p; /^bool TransferCursor(/,/^}/p' kmd/transport.cpp >>"$W/queue_wait.cpp"
 cat >>"$W/queue_wait.cpp" <<'C'
 int main(){
  for(int idx=0;idx<=1;idx++)for(int mode=0;mode<=3;mode++)for(int t:{1,1000,1001,15000,15001,15250,15251,30000}){
@@ -89,6 +92,11 @@ int main(){
   bool eligible=!idx&&(mode==0||mode==2);
   int deadline=eligible?15250:15000;
   bool late=false;
+  if(mode==1){
+   assert(!WaitForCompletion(&a,q,150000000ULL,&late));
+   assert(now==0&&!late&&!kicks);
+   continue;
+  }
   assert(WaitForCompletion(&a,q,150000000ULL,&late)==(t<=deadline));
   if(t<=deadline)assert(q.used==1&&q.length==(idx?0u:24u)&&!q.active&&q.done);
   else assert(q.used==0&&!q.done);
@@ -113,7 +121,7 @@ int main(){
  }
  // Run the complete transfer path, including prefix retirement and a
  // second request, on both sides of the timeout and grace deadlines.
- for(int kind:{0,4,6,7,8})for(int t:{1,15001,15251}){
+ for(int kind:{0,4,6,7,8,9,10})for(int t:{1,15001,15251}){
   malformed=kind;
   alignas(Header) unsigned char ring[20480]{};
   Adapter a;
@@ -121,10 +129,11 @@ int main(){
   adapter=&a;pending=&q;
   if(malformed==8)a.issued=1; // gap in timeline
   now=kicks=0;finish=t*10000ULL;
-  Header h{};
+  Header h{};h.ctx=42;diagnostics=0;
   const bool valid=t<=15250&&(malformed==0||malformed==7);
   const bool success=valid&&malformed==0;
   assert(Transfer(&a,&h,sizeof(h),0x1100)==success);
+  assert(diagnostics==(t>15250?6:0));
   assert(a.controlRecoveries==int(success&&t>15000));
   assert(a.fault==int(!valid)&&a.prefix==u64(valid));
   assert(q.avail==1&&kicks==(t==1?1:3));
@@ -137,10 +146,34 @@ int main(){
    assert(a.prefix==2&&q.avail==2);
   }
  }
+ // TDR marks the adapter faulted before joining the display worker.
+ // A blocked transfer must stop polling without recycling the descriptor,
+ // re-notifying the host or logging a spurious transport timeout.
+ for(int idx:{0,1})for(int t:{1,1000,1001,4999,15000,15001}){
+  if(idx&&t>=5000)continue;
+  alignas(Header) unsigned char ring[20480]{};
+  Adapter a;
+  Queue& q=a.q[idx];q.data=ring;
+  adapter=&a;pending=&q;
+  malformed=0;now=kicks=diagnostics=0;
+  finish=300000000ULL;resetAt=t*10000ULL;
+  Header h{};
+  auto submit=[&](){return idx?TransferCursor(&a,&h,sizeof h):Transfer(&a,&h,sizeof h,0x1100);};
+  assert(!submit()&&a.fault&&now==resetAt);
+  assert(!submit()&&q.avail==1&&q.active==1&&!q.used);
+  assert(!diagnostics&&!a.prefix&&!a.controlRecoveries);
+  assert(kicks==1+(!idx&&t>1000)+(!idx&&t>15000));
+  // A racing DPC can still drain the old ring before reset. It cannot
+  // revive the adapter, advance the prefix or unblock new submissions.
+  publish();
+  Drain(&a,q);
+  assert(q.done&&q.used==1&&!q.active);
+  assert(!submit()&&q.avail==1&&a.fault&&!a.prefix&&!a.controlRecoveries);
+ }
 }
 C
 for c in g++ clang++;do
  "$c" -I. -include initializer_list -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fsanitize-undefined-trap-on-error "$W/queue_wait.cpp" -o "$W/queue_waittest"
  "$W/queue_waittest"
- echo "$c 85 queue wait, drain and transfer cases OK"
+ echo "$c 101 queue wait, drain and transfer cases OK"
 done

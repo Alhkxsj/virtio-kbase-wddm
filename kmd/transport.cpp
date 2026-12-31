@@ -90,6 +90,9 @@ static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout,bool* late=nullptr
  const u64 start=KeQueryInterruptTime();
  bool notifiedAgain=false,recovering=false;
  LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
+ // ResetFromTimeout sets fault before Stop joins the display worker.
+ // Leave the descriptor owned by the device until Shutdown resets it.
+ if(ReadNoFence(&a->fault))return false;
  do{
   if(!a->online)Drain(a,q);
   auto st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&delay);
@@ -101,10 +104,11 @@ static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout,bool* late=nullptr
    if(late)*late=recovering;
    return true;
   }
+  if(ReadNoFence(&a->fault))return false;
   const u64 elapsed=KeQueryInterruptTime()-start;
   const bool expired=elapsed>=timeout;
   if(recovering){
-   if(elapsed-timeout>=2500000ULL||ReadNoFence(&a->fault)||!ReadNoFence(&a->online))return false;
+   if(elapsed-timeout>=2500000ULL||!ReadNoFence(&a->online))return false;
    continue;
   }
   if(!expired&&(notifiedAgain||elapsed<10000000ULL))continue;
@@ -125,6 +129,7 @@ static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout,bool* late=nullptr
 bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
  auto& q=a->q[0];if(a->fault||!q.data||!req||bytes<sizeof(Header)||bytes>4096)return false;
  auto p=q.data;auto h=(Header*)req;
+ const u32 context=h->ctx;
  const u64 submitted=++a->issued;
  h->flags=1;h->fence=submitted;
  RtlCopyMemory(p+12288,req,bytes);RtlZeroMemory(p+16384,4096);
@@ -141,7 +146,7 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
   if(a->fault)return false;
   // A stale completion cannot retire this descriptor. Stop before a
   // subsequent submission could reuse its request and response buffers.
-  if(q.length<sizeof(Header)||rsp->fence!=submitted){
+  if(q.length<sizeof(Header)||!(rsp->flags&1u)||rsp->fence!=submitted||rsp->ctx!=context){
    InterlockedExchange(&a->fault,1);
    return false;
   }
@@ -150,8 +155,9 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
   if(late)InterlockedIncrement(&a->controlRecoveries);
   return true;
  }
- // Stop new submissions before any slow diagnostic registry writes.
- InterlockedExchange(&a->fault,1);
+ // A reset already in progress is not a new timeout. Do not delay it
+ // with synchronous registry writes while holding the device lock.
+ if(InterlockedExchange(&a->fault,1))return false;
  if(KeGetCurrentIrql()==PASSIVE_LEVEL){
   ULONG tType=h->type,tCtx=h->ctx,tAvail=q.avail,tUsed=q.used;
   ULONG tRingUsed=*(volatile USHORT*)(p+8194);
