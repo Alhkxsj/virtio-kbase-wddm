@@ -56,3 +56,12 @@ the Windows miniport, swapchain or virtual transport.
 Regenerate the graphics shaders from `tools/vkbdiag` with
 `glslangValidator -V panvk.vert --vn vertShader -o panvk_vert_spv.h`
 and `glslangValidator -V panvk.frag --vn fragShader -o panvk_frag_spv.h`.
+
+For 0.3.0.2 and newer, test hostmem=256M, 512M or 1024M on the
+MT6991 high window. The translated BAR4 resource, virtio shared-memory
+capability and kbase reply must agree. With DebugTrace enabled, run
+vkbdiag --info and compare TraceBar4Bytes and TraceLinearBytes. A 1 GiB
+BAR leaves 1069481984 bytes for the linear WDDM segment after reserving
+4 MiB for context slots and 64 KiB at the tail. The independent vram=1024M
+option limits GPU-only allocations. It does not resize BAR4.
+Use a disposable overlay with RAMFB for staging before increasing hostmem.

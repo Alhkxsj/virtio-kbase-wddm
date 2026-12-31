@@ -14,6 +14,8 @@ static NTSTATUS Escape(HANDLE ctx,const DXGKARG_ESCAPE* e){
  KeWaitForSingleObject(&a->lock,Executive,KernelMode,FALSE,nullptr);
  if(h.op==VKB_ESC_QUERY_INFO){
   TraceReg(L"TraceOnline",ReadNoFence(&a->online));
+  TraceReg(L"TraceBar4Bytes",a->bars[2].size);
+  TraceReg(L"TraceLinearBytes",static_cast<ULONG>(ArenaBytes(a)));
   TraceReg(L"TraceFault",ReadNoFence(&a->fault));
   TraceReg(L"TraceControlRekicks",ReadNoFence(&a->controlRekicks));
   TraceReg(L"TraceControlRecoveries",ReadNoFence(&a->controlRecoveries));

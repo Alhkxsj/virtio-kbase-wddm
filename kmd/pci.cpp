@@ -1,6 +1,6 @@
 #include "vkb.h"
-static bool Match(PCM_RESOURCE_LIST list,Region& b,u64 address,ULONG size){
- if(!address || address%size||address+size<address)return false;
+#include "pci_window.h"
+static bool Match(PCM_RESOURCE_LIST list,Region& b,u64 address,unsigned bar){
  auto d=list->List;
  for(ULONG i=0;i<list->Count;i++){
   auto r=d->PartialResourceList.PartialDescriptors;
@@ -15,8 +15,8 @@ static bool Match(PCM_RESOURCE_LIST list,Region& b,u64 address,ULONG size){
      default:continue;
     }
    }
-   if(n==size && u64(r->u.Memory.Start.QuadPart)==address){
-    b.pa=r->u.Memory.Start;b.size=size;return true;
+   if(u64(r->u.Memory.Start.QuadPart)==address && ValidPciWindow(bar,address,n)){
+    b.pa=r->u.Memory.Start;b.size=static_cast<ULONG>(n);return true;
    }
   }
   d=(PCM_FULL_RESOURCE_DESCRIPTOR)r;
@@ -39,10 +39,9 @@ NTSTATUS Pci(Adapter* a){
  auto b=cfg.u.type0.BaseAddresses;
  if((b[1]&7)||(b[2]&7)||(b[4]&15)!=12)return fail;
  u64 pa[]={b[1]&~15u,b[2]&~15u,(u64(b[5])<<32)|(b[4]&~15u)};
- ULONG sizes[]={4096,16384,256u<<20};
+ constexpr unsigned bars[]={1,2,4};
  for(int i=0;i<3;i++){
-  if(i<2?(pa[i]<0x10000000||pa[i]+sizes[i]>0x3e000000):(pa[i]<0x400000000ull||pa[i]+sizes[i]>0x500000000ull))return fail;
-  if(!Match(info.TranslatedResourceList,a->bars[i],pa[i],sizes[i]))return fail;
+  if(!Match(info.TranslatedResourceList,a->bars[i],pa[i],bars[i]))return fail;
   a->info.bar[i]=pa[i];
  }
  UCHAR seen[256]={}; ULONG offsets[5]={};ULONG mask=0;
@@ -61,12 +60,12 @@ NTSTATUS Pci(Adapter* a){
   if(t==0||t>8||(t>4&&t!=8))continue;
   if(c[2]<16||i+c[2]>256)return fail;
   if(t==8){
-   if(c[2]<24||c[4]!=4||c[5]!=1||word(8)||word(12)!=sizes[2]||word(16)||word(20))return fail;
+   if(c[2]<24||c[4]!=4||c[5]!=1||word(8)||word(12)!=a->bars[2].size||word(16)||word(20))return fail;
    mask|=32;continue;
   }
   if(c[4]!=2)continue;
   ULONG len=word(12),off=word(8);
-  if(off%4||off>=sizes[1]||len>sizes[1]-off||len<(t==1?56u:t==4?16u:t==2?2u:1u))return fail;
+  if(off%4||off>=a->bars[1].size||len>a->bars[1].size-off||len<(t==1?56u:t==4?16u:t==2?2u:1u))return fail;
   if(t==2){if(c[2]<20)return fail;a->stride=word(16);a->notifySize=len;}
   offsets[t]=off;mask|=1<<t;
  }
