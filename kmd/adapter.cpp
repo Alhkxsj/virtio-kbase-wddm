@@ -162,6 +162,9 @@ static NTSTATUS SysDisplayEnable(PVOID,D3DDDI_VIDEO_PRESENT_TARGET_ID,PDXGKARG_S
  return STATUS_UNSUCCESSFUL;
 }
 static VOID SysDisplayWrite(PVOID,PVOID,UINT,UINT,UINT,UINT,UINT){}
+// Aggregate system-memory mapping window. VidMm caps its resident bytes
+// against guest RAM. This neither reserves BAR4 nor changes per-BO limits.
+static constexpr u64 kSystemApertureBytes=1ull<<30;
 static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
  auto a=(Adapter*)ctx;
  if(!q||(!q->pOutputData&&q->OutputDataSize))return STATUS_INVALID_PARAMETER;
@@ -203,7 +206,7 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    if(!o->pSegmentDescriptor||!o->NbSegment){o->NbSegment=count;return STATUS_SUCCESS;}
    if(o->NbSegment<count)return STATUS_BUFFER_TOO_SMALL;
    auto& s=o->pSegmentDescriptor[0];s={};
-   s.Flags.Aperture=1;s.Size=64u<<20;s.CommitLimit=64u<<20;
+   s.Flags.Aperture=1;s.Size=s.CommitLimit=kSystemApertureBytes;
    if(count==2){
     auto& linear=o->pSegmentDescriptor[1];linear={};
     linear.Flags.CpuVisible=1;
@@ -224,7 +227,7 @@ static NTSTATUS Query(HANDLE ctx,const DXGKARG_QUERYADAPTERINFO* q){
    if(o->SegmentDescriptorStride<sizeof(DXGK_SEGMENTDESCRIPTOR4))return STATUS_INVALID_PARAMETER;
    RtlZeroMemory(o->pSegmentDescriptor,o->SegmentDescriptorStride);
    auto& s=*(DXGK_SEGMENTDESCRIPTOR4*)o->pSegmentDescriptor;
-   s.Flags.Aperture=1;s.Size=64u<<20;s.CommitLimit=64u<<20;
+   s.Flags.Aperture=1;s.Size=s.CommitLimit=kSystemApertureBytes;
    if(count==2){
     auto& linear=*(DXGK_SEGMENTDESCRIPTOR4*)((PUCHAR)o->pSegmentDescriptor+o->SegmentDescriptorStride);linear={};
     linear.Flags.CpuVisible=1;

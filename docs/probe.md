@@ -65,3 +65,9 @@ BAR leaves 1069481984 bytes for the linear WDDM segment after reserving
 4 MiB for context slots and 64 KiB at the tail. The independent vram=1024M
 option limits GPU-only allocations. It does not resize BAR4.
 Use a disposable overlay with RAMFB for staging before increasing hostmem.
+
+For 0.3.0.3, check DXGI on the Kbase adapter after a cold boot. The
+system-memory aperture is a 1 GiB mapping window across allocations.
+VidMm limits shared memory further based on guest RAM. With a 1536 MiB
+guest expect about 760 MiB shared, up from 64 MiB, and no change in
+dedicated bytes at the same BAR4 size. The 64 MiB per-image check remains.
