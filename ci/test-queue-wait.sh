@@ -3,6 +3,8 @@ set -euo pipefail
 W=$1
 cat >"$W/queue_wait.cpp" <<'C'
 #include <cassert>
+#include "include/kbase_wire.h"
+using wire::Header;
 using u64=unsigned long long;
 using USHORT=unsigned short;
 using ULONG=unsigned int;
@@ -35,7 +37,7 @@ void publish(){
  auto used=q.data+8192;
  auto e=reinterpret_cast<ULONG*>(used+4+8*(q.used%q.n));
  e[0]=malformed==1?1:0;
- e[1]=malformed==2?4097:24;
+ e[1]=&q==&adapter->q[1]?0:malformed==2?4097:malformed==4?23:malformed==5?0:24;
  *reinterpret_cast<USHORT*>(used+2)=USHORT(q.used+(malformed==3?2:1));
  // Model an already-running DPC or a lost interrupt requiring a polling drain.
  if(q.active==2){q.active=1;Drain(adapter,q);}
@@ -65,7 +67,7 @@ int main(){
   bool eligible=!idx&&(mode==0||mode==2);
   int deadline=eligible?15250:15000;
   assert(WaitForCompletion(&a,q,150000000ULL)==(t<=deadline));
-  if(t<=deadline)assert(q.used==1&&q.length==24&&!q.active&&q.done);
+  if(t<=deadline)assert(q.used==1&&q.length==(idx?0u:24u)&&!q.active&&q.done);
   else assert(q.used==0&&!q.done);
   assert(now<=u64(deadline)*10000ULL);
   assert(kicks==(eligible&&mode==0?int(t>1000)+int(t>15000):0)&&kicks==a.controlRekicks);
@@ -73,7 +75,7 @@ int main(){
  }
  // Recover across both slot and USHORT wrap. Bad completions must fault,
  // never count as successful recovery.
- for(malformed=0;malformed<=3;malformed++){
+ for(malformed=0;malformed<=5;malformed++){
   alignas(ULONG) unsigned char ring[12288]{};
   Adapter a;
   Queue& q=a.q[0];
@@ -89,7 +91,7 @@ int main(){
 }
 C
 for c in g++ clang++;do
- "$c" -include initializer_list -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fsanitize-undefined-trap-on-error "$W/queue_wait.cpp" -o "$W/queue_waittest"
+ "$c" -I. -include initializer_list -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fsanitize-undefined-trap-on-error "$W/queue_wait.cpp" -o "$W/queue_waittest"
  "$W/queue_waittest"
- echo "$c 68 queue wait and drain cases OK"
+ echo "$c 70 queue wait and drain cases OK"
 done

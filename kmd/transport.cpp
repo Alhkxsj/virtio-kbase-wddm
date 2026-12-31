@@ -77,7 +77,10 @@ void Drain(Adapter*a,Queue&q){
  if(idx==q.used){InterlockedExchange(&q.active,1);return;}
  KeMemoryBarrier();
  auto e=(ULONG*)(used+4+8*(q.used%q.n));
- if(USHORT(idx-q.used)!=1||e[0]||e[1]>4096)InterlockedExchange(&a->fault,1);
+ // A control completion must contain a response header. The cursor
+ // queue has no writable descriptor and normally returns zero bytes.
+ if(USHORT(idx-q.used)!=1||e[0]||e[1]>4096||
+    (&q==&a->q[0]&&e[1]<sizeof(Header)))InterlockedExchange(&a->fault,1);
  q.length=e[1];q.used=idx;
  InterlockedExchange(&q.active,0);
  KeSetEvent(&q.done,0,FALSE);
