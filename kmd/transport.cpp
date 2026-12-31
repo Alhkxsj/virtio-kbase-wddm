@@ -86,7 +86,7 @@ void Drain(Adapter*a,Queue&q){
  KeSetEvent(&q.done,0,FALSE);
 }
 // Interrupt time is in 100 ns units. A 1 ms wait can take a full timer tick.
-static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout){
+static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout,bool* late=nullptr){
  const u64 start=KeQueryInterruptTime();
  bool notifiedAgain=false,recovering=false;
  LARGE_INTEGER delay,zero{};delay.QuadPart=-10000;
@@ -98,7 +98,7 @@ static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout){
    st=KeWaitForSingleObject(&q.done,Executive,KernelMode,FALSE,&zero);
   }
   if(st==STATUS_SUCCESS){
-   if(recovering&&!ReadNoFence(&a->fault))InterlockedIncrement(&a->controlRecoveries);
+   if(late)*late=recovering;
    return true;
   }
   const u64 elapsed=KeQueryInterruptTime()-start;
@@ -125,7 +125,8 @@ static bool WaitForCompletion(Adapter* a,Queue& q,u64 timeout){
 bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
  auto& q=a->q[0];if(a->fault||!q.data||!req||bytes<sizeof(Header)||bytes>4096)return false;
  auto p=q.data;auto h=(Header*)req;
- h->flags=1;h->fence=++a->issued;
+ const u64 submitted=++a->issued;
+ h->flags=1;h->fence=submitted;
  RtlCopyMemory(p+12288,req,bytes);RtlZeroMemory(p+16384,4096);
  auto d=(Desc*)p;
  d[0]={Phys(p+12288),bytes,1,1};d[1]={Phys(p+16384),4096,2,0};
@@ -134,10 +135,20 @@ bool Transfer(Adapter*a,void* req,ULONG bytes,u32 expect){
  KeMemoryBarrier();*(volatile USHORT*)(p+4098)=++q.avail;KeMemoryBarrier();
  Write16(a->notify+q.notify,0);
  // 15 s wall-clock budget avoids false faults under 8-vCPU boot/kbase free spikes.
- if(WaitForCompletion(a,q,150000000ULL)){
+ bool late=false;
+ if(WaitForCompletion(a,q,150000000ULL,&late)){
   auto rsp=reinterpret_cast<const Header*>(p+16384);
-  if(a->fault||q.length<sizeof(Header)||rsp->fence!=h->fence||!VkbRetirePrefix(a,h->fence))return false;
-  return rsp->type==expect;
+  if(a->fault)return false;
+  // A stale completion cannot retire this descriptor. Stop before a
+  // subsequent submission could reuse its request and response buffers.
+  if(q.length<sizeof(Header)||rsp->fence!=submitted){
+   InterlockedExchange(&a->fault,1);
+   return false;
+  }
+  // A matched device error retires its fence but is not a recovery.
+  if(!VkbRetirePrefix(a,submitted)||rsp->type!=expect)return false;
+  if(late)InterlockedIncrement(&a->controlRecoveries);
+  return true;
  }
  // Stop new submissions before any slow diagnostic registry writes.
  InterlockedExchange(&a->fault,1);

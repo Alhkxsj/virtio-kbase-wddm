@@ -3,18 +3,23 @@ set -euo pipefail
 W=$1
 cat >"$W/queue_wait.cpp" <<'C'
 #include <cassert>
+#include <cstring>
 #include "include/kbase_wire.h"
 using wire::Header;
+using wire::Cmd;
+using wire::Pair;
+using wire::u32;
+using UCHAR=unsigned char;
 using u64=unsigned long long;
 using USHORT=unsigned short;
 using ULONG=unsigned int;
 struct Queue{
  int active=1,done=0,notify=0;
- USHORT n=256,used=0;
+ USHORT n=256,used=0,avail=0;
  ULONG length=0;
  unsigned char *data=nullptr;
 };
-struct Adapter{Queue q[2];int online=1, fault=0,notify[1]{},controlRekicks=0,controlRecoveries=0;};
+struct Adapter{u64 issued=0,prefix=0;Queue q[2];int online=1, fault=0,notify[1]{},controlRekicks=0,controlRecoveries=0;};
 struct LARGE_INTEGER{long long QuadPart;};
 constexpr int Executive=0,KernelMode=0,FALSE=0,STATUS_SUCCESS=0;
 static u64 now,finish;
@@ -35,6 +40,13 @@ void Drain(Adapter*,Queue&);
 void publish(){
  auto &q=*pending;
  auto used=q.data+8192;
+ if(adapter->issued){
+  Header response{};
+  response.type=malformed==7?0x1200:0x1100;
+  response.flags=1;
+  response.fence=adapter->issued-(malformed==6);
+  std::memcpy(q.data+16384,&response,sizeof(response));
+ }
  auto e=reinterpret_cast<ULONG*>(used+4+8*(q.used%q.n));
  e[0]=malformed==1?1:0;
  e[1]=&q==&adapter->q[1]?0:malformed==2?4097:malformed==4?23:malformed==5?0:24;
@@ -51,8 +63,18 @@ int KeWaitForSingleObject(int*done,int,int,int,LARGE_INTEGER*d){
 int ReadNoFence(int*p){return *p;}
 void Write16(int*,int id){assert(!id);++kicks;}
 void InterlockedIncrement(int*p){++*p;}
+void KeClearEvent(int*p){*p=0;}
+u64 Phys(unsigned char*){return 0;}
+constexpr int PASSIVE_LEVEL=0, RTL_REGISTRY_SERVICES=0, REG_DWORD=0;
+int KeGetCurrentIrql(){return PASSIVE_LEVEL;}
+void TraceReg(const wchar_t*,ULONG){}
+void RtlWriteRegistryValue(int,const wchar_t*,const wchar_t*,int,ULONG*,size_t){}
+#define RtlCopyMemory std::memcpy
+#define RtlZeroMemory(p,n) std::memset(p,0,n)
 C
-sed -n '/^void Drain(/,/^}/p; /^static bool WaitForCompletion/,/^}/p' kmd/transport.cpp >>"$W/queue_wait.cpp"
+sed -n '/^struct Desc /p' kmd/transport.cpp >>"$W/queue_wait.cpp"
+sed -n '/^bool VkbRetirePrefix/,/^}/p' kmd/fence.cpp >>"$W/queue_wait.cpp"
+sed -n '/^void Drain(/,/^}/p; /^static bool WaitForCompletion/,/^}/p; /^bool Transfer(/,/^}/p' kmd/transport.cpp >>"$W/queue_wait.cpp"
 cat >>"$W/queue_wait.cpp" <<'C'
 int main(){
  for(int idx=0;idx<=1;idx++)for(int mode=0;mode<=3;mode++)for(int t:{1,1000,1001,15000,15001,15250,15251,30000}){
@@ -66,12 +88,13 @@ int main(){
   now=kicks=0;finish=t*10000ULL;
   bool eligible=!idx&&(mode==0||mode==2);
   int deadline=eligible?15250:15000;
-  assert(WaitForCompletion(&a,q,150000000ULL)==(t<=deadline));
+  bool late=false;
+  assert(WaitForCompletion(&a,q,150000000ULL,&late)==(t<=deadline));
   if(t<=deadline)assert(q.used==1&&q.length==(idx?0u:24u)&&!q.active&&q.done);
   else assert(q.used==0&&!q.done);
   assert(now<=u64(deadline)*10000ULL);
   assert(kicks==(eligible&&mode==0?int(t>1000)+int(t>15000):0)&&kicks==a.controlRekicks);
-  assert(a.controlRecoveries==int(eligible&&t>15000&&t<=deadline));
+  assert(late==(eligible&&t>15000&&t<=deadline));
  }
  // Recover across both slot and USHORT wrap. Bad completions must fault,
  // never count as successful recovery.
@@ -85,13 +108,39 @@ int main(){
   now=kicks=0;finish=150010000ULL;
   assert(WaitForCompletion(&a,q,150000000ULL));
   assert(q.used==(malformed==3?1:0)&&!q.active&&q.done);
-  assert(a.fault==int(malformed!=0)&&a.controlRecoveries==int(!malformed));
+  assert(a.fault==int(malformed!=0)&&a.controlRecoveries==0);
   assert(kicks==2);
+ }
+ // Run the complete transfer path, including prefix retirement and a
+ // second request, on both sides of the timeout and grace deadlines.
+ for(int kind:{0,4,6,7,8})for(int t:{1,15001,15251}){
+  malformed=kind;
+  alignas(Header) unsigned char ring[20480]{};
+  Adapter a;
+  Queue& q=a.q[0];q.data=ring;
+  adapter=&a;pending=&q;
+  if(malformed==8)a.issued=1; // gap in timeline
+  now=kicks=0;finish=t*10000ULL;
+  Header h{};
+  const bool valid=t<=15250&&(malformed==0||malformed==7);
+  const bool success=valid&&malformed==0;
+  assert(Transfer(&a,&h,sizeof(h),0x1100)==success);
+  assert(a.controlRecoveries==int(success&&t>15000));
+  assert(a.fault==int(!valid)&&a.prefix==u64(valid));
+  assert(q.avail==1&&kicks==(t==1?1:3));
+  if(!valid){
+   assert(!Transfer(&a,&h,sizeof(h),0x1100));
+   assert(q.avail==1);
+  }else{
+   malformed=0;pending=&q;finish=now+10000;
+   assert(Transfer(&a,&h,sizeof(h),0x1100));
+   assert(a.prefix==2&&q.avail==2);
+  }
  }
 }
 C
 for c in g++ clang++;do
  "$c" -I. -include initializer_list -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fsanitize-undefined-trap-on-error "$W/queue_wait.cpp" -o "$W/queue_waittest"
  "$W/queue_waittest"
- echo "$c 70 queue wait and drain cases OK"
+ echo "$c 85 queue wait, drain and transfer cases OK"
 done
