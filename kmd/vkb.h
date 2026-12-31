@@ -62,7 +62,7 @@ struct Adapter {
  u32 shmemSlotMask[2];
  volatile LONG nextCtxId;
  volatile LONG online,pending,fault,controlRekicks,controlRecoveries;
- bool context,blob,visible;
+ bool context,blob,visible,resetPending;
  u32 seq,dispW,dispH;
  bool cursorEnabled,cursorVisible,cursorReady;
  u32 cursorId,hotX,hotY;
@@ -103,7 +103,7 @@ inline void Write16(PUCHAR p,USHORT n){WRITE_REGISTER_USHORT((PUSHORT)p,n);}
 inline void Write32(PUCHAR p,ULONG n){WRITE_REGISTER_ULONG((PULONG)p,n);}
 NTSTATUS Pci(Adapter*);
 NTSTATUS Init(Adapter*);
-void Shutdown(Adapter*);
+bool Shutdown(Adapter*);
 bool Reset(Adapter*);
 bool Transfer(Adapter*,void*,ULONG,u32);
 bool TransferCursor(Adapter*,void*,ULONG);

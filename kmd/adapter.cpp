@@ -88,7 +88,9 @@ static NTSTATUS Restart(PVOID ctx){
    TraceReg(L"TraceInit",(ULONG)s);
   }
   if(NT_SUCCESS(s))s=StartWorker(a);
-  if(!NT_SUCCESS(s))Shutdown(a);
+  if(!NT_SUCCESS(s)){
+   if(!Shutdown(a))s=STATUS_IO_TIMEOUT;
+  }
   else{
    a->visible=true; // Honor address updates before the first visibility callback.
    InterlockedExchange(&a->online,1);
@@ -127,7 +129,9 @@ static NTSTATUS Stop(PVOID ctx){
  }
  WriteUInt32NoFence(&a->info.scanoutResId,0);
  a->info.scanoutVa=0;
- Shutdown(a);KeReleaseMutex(&a->lock,FALSE);return STATUS_SUCCESS;
+ const bool reset=Shutdown(a);
+ KeReleaseMutex(&a->lock,FALSE);
+ return reset?STATUS_SUCCESS:STATUS_IO_TIMEOUT;
 }
 static NTSTATUS Remove(PVOID ctx){
  auto a=(Adapter*)ctx;

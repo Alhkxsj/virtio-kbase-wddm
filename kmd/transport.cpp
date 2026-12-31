@@ -1,18 +1,38 @@
 #include "vkb.h"
 struct Desc { u64 pa; u32 bytes; USHORT flags,next; };
 static u64 Phys(PUCHAR p){return MmGetPhysicalAddress(p).QuadPart;}
+// Called by Init and Shutdown with the device offline and the device
+// mutex held. A missing BAR after teardown is not a reset acknowledgement.
 bool Reset(Adapter*a){
- if(!a->common)return true;
+ if(!a->common)return !a->resetPending;
+ a->resetPending=true;
  WRITE_REGISTER_UCHAR(a->common+20,0);
- for(int i=0;i<1000;i++){
-  if(!READ_REGISTER_UCHAR(a->common+20))return true;
-  KeStallExecutionProcessor(10);
+ const u64 start=KeQueryInterruptTime();
+ LARGE_INTEGER delay{};
+ delay.QuadPart=-10000; // 1 ms, subject to the Windows timer tick
+ for(int i=0;;++i){
+  if(!READ_REGISTER_UCHAR(a->common+20)){
+   a->resetPending=false;
+   return true;
+  }
+  // Let a delayed host bottom half run instead of spinning for 10 ms.
+  if(KeQueryInterruptTime()-start>=1000000ULL)return false;
+  if(i<5)KeStallExecutionProcessor(10);
+  else KeDelayExecutionThread(KernelMode,FALSE,&delay);
  }
- return false;
+}
+static void ReleaseQueues(Adapter*a){
+ for(auto& q:a->q){
+  if(q.data)MmFreeContiguousMemory(q.data);
+  RtlZeroMemory(&q,sizeof q);
+ }
 }
 NTSTATUS Init(Adapter*a){
  auto c=a->common;auto fail=STATUS_DEVICE_CONFIGURATION_ERROR;
- if(!Reset(a))return fail;
+ if(!Reset(a))return STATUS_IO_TIMEOUT;
+ // A previous failed stop kept the rings pinned. The old DPCs have
+ // already been flushed and the device has now relinquished ownership.
+ ReleaseQueues(a);
  WRITE_REGISTER_UCHAR(c+20,3);
  for(ULONG i=0;i<2;i++){
   ULONG bits=i?1:0x19;
@@ -47,7 +67,7 @@ NTSTATUS Init(Adapter*a){
  WRITE_REGISTER_UCHAR(c+20,15);
  return Open(a)?STATUS_SUCCESS:STATUS_DEVICE_PROTOCOL_ERROR;
 }
-void Shutdown(Adapter*a){
+bool Shutdown(Adapter*a){
  if(a->context&&!a->fault)Close(a);
  {
   KIRQL old;
@@ -65,10 +85,14 @@ void Shutdown(Adapter*a){
   InterlockedExchange(&a->lastSubmittedFence,ReadNoFence(&a->lastCompletedFence));
   KeReleaseSpinLock(&a->fenceLock,old);
  }
- for(auto& q:a->q){if(q.data&&safe)MmFreeContiguousMemory(q.data);RtlZeroMemory(&q,sizeof q);}
+ // Without acknowledgement the device may still DMA into these pages.
+ // Keep them pinned even across repeated stops until a verified reset.
+ if(safe)ReleaseQueues(a);
+ else InterlockedExchange(&a->fault,1);
  for(auto& b:a->bars)if(b.va){a->dx.DxgkCbUnmapMemory(a->dx.DeviceHandle,b.va);b.va=nullptr;}
  a->cursorId=0;a->cursorVisible=a->cursorReady=false;
  a->common=nullptr;a->context=a->blob=false;SetActivePrimary(a,nullptr);a->flips.clear();a->flipPending=0;
+ return safe;
 }
 void Drain(Adapter*a,Queue&q){
  if(!q.data||InterlockedCompareExchange(&q.active,2,1)!=1)return;
