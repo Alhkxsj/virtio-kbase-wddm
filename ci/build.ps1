@@ -48,7 +48,7 @@ $ddi=@("/I$km/../um","/I$km/../shared")
 cl /nologo /std:c++17 /EHsc @warnings /MT $opt @ddi "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib advapi32.lib
 if($WithCube){
  $cube="$root/Vulkan-Tools/cube"
- cl /nologo /std:c11 /MT /O2 /DNDEBUG /DVK_USE_PLATFORM_WIN32_KHR /DWIN32_LEAN_AND_MEAN /DNOMINMAX "/I$root/Vulkan-Headers/include" "/I$cube" "$cube/cube.c" /Fe:vkcube.exe user32.lib gdi32.lib shell32.lib
+ cl /nologo /std:c11 /MT /O2 /DNDEBUG /D_USE_MATH_DEFINES /DVK_USE_PLATFORM_WIN32_KHR /DWIN32_LEAN_AND_MEAN /DNOMINMAX "/I$root/Vulkan-Headers/include" "/I$cube" "$cube/cube.c" /Fe:vkcube.exe user32.lib gdi32.lib shell32.lib
  Copy-Item "$root/Vulkan-Tools/LICENSE.txt" vkcube-LICENSE.txt
 }
 Remove-Item *.obj
