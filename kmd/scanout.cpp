@@ -172,29 +172,47 @@ static void ApplyPendingFlip(Adapter* a){
  if(EnsureScanout(a,al)&&(!a->visible||ApplyScanout(a,al,true)))SetActivePrimary(a,al,address);
  else ++a->failedFlips;
 }
+static u64 DisplayTime(){
+ ULONGLONG counter;
+ return KeQueryInterruptTimePrecise(&counter);
+}
 static KSTART_ROUTINE WorkerMain;
 _Use_decl_annotations_
 static VOID WorkerMain(PVOID ctx){
  auto* a=(Adapter*)ctx;
+ // Match GetScanLine's clock. Ordinary dispatcher timeouts can slip by
+ // a system tick, nearly a whole refresh at 60 Hz.
+ auto timer=ExAllocateTimer(nullptr,nullptr,EX_TIMER_HIGH_RESOLUTION);
+ PVOID objects[]={&a->flipEvent,timer};
  u64 next=0;
  for(;;){
-  LARGE_INTEGER delay{};
-  const bool enabled=ReadNoFence(&a->vsyncEnabled)!=0;
-  if(enabled){
-   const u64 now=KeQueryInterruptTime();
-   if(!next)next=now+UntilBlank(now,a->dispH);
-   delay.QuadPart=now>=next?0:-static_cast<LONGLONG>(next-now);
-  }else next=0;
-  KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,enabled?&delay:nullptr);
+  if(!ReadNoFence(&a->vsyncEnabled)){
+   if(next&&timer)ExCancelTimer(timer,nullptr);
+   next=0;
+   KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,nullptr);
+  }else{
+   const u64 now=DisplayTime();
+   if(!next)next=now+UntilBlank(now,ReadUInt32NoFence(&a->dispH));
+   // High-resolution timers accept strictly negative relative times.
+   if(timer&&next>now){
+    ExSetTimer(timer,-static_cast<LONGLONG>(next-now),0,nullptr);
+    KeWaitForMultipleObjects(2,objects,WaitAny,Executive,KernelMode,FALSE,nullptr,nullptr);
+   }else{
+    LARGE_INTEGER delay{};
+    delay.QuadPart=now>=next?0:-static_cast<LONGLONG>(next-now);
+    KeWaitForSingleObject(&a->flipEvent,Executive,KernelMode,FALSE,&delay);
+   }
+  }
   if(InterlockedCompareExchange(&a->workerStop,0,0))break;
   ApplyPendingFlip(a);
   // A flip can wake us before the deadline. Keep the original deadline
   // across wakeups and coalesce missed frames after a slow host transfer.
-  if(next&&KeQueryInterruptTime()>=next){
+  if(next&&DisplayTime()>=next){
    NotifyVsync(a);
    next=0;
   }
  }
+ if(timer)ExDeleteTimer(timer,TRUE,TRUE,nullptr);
  KeSetEvent(&a->workerExited,IO_NO_INCREMENT,FALSE);
  PsTerminateSystemThread(STATUS_SUCCESS);
 }
