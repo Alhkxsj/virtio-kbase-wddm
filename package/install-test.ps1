@@ -25,7 +25,7 @@ foreach($row in Get-Content SHA256SUMS.txt){
  if($file -match '\.(sys|cat|exe|dll)$' -and (Get-AuthenticodeSignature $file).SignerCertificate.Thumbprint -ne $Thumbprint){throw $file}
  $verified[$file]=$true
 }
-foreach($file in 'vkbase.inf','vkbase.cat','vkbase_kmd.sys','vkbase.cer','vkbase_umd11.dll','vkbdiag.exe','install-test.ps1'){
+foreach($file in 'vkbase.inf','vkbase.cat','vkbase_kmd.sys','vkbase.cer','vkbdiag.exe','install-test.ps1'){
  if(!$verified[$file]){throw "Missing checksum: $file"}
 }
 $inFiles=$false

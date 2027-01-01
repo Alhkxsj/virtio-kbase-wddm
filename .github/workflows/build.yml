@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mesa_run_id:
-        description: Successful mesa-virtio main run ID
+        description: Successful run of the pinned Step 1 Mesa commit
         required: false
         type: string
 permissions:
@@ -31,15 +31,15 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
   verify-arm64:
-    needs: build-wddm-arm64
+    needs: build-step1-package
     runs-on: windows-11-arm
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: vkbase-wddm-arm64-release
+          name: vkbase-wddm-arm64-step1
       - shell: pwsh
         run: |
-          Expand-Archive vkbase-wddm-arm64-release.zip pkg
+          Expand-Archive vkbase-wddm-arm64-step1.zip pkg
           cd pkg
           if($env:PROCESSOR_ARCHITECTURE -ne 'ARM64'){throw 'wrong host'}
           foreach($row in Get-Content SHA256SUMS.txt){
@@ -52,36 +52,60 @@ jobs:
           if($errors.Count){throw ($errors -join [Environment]::NewLine)}
           $c=Import-Certificate -FilePath vkbase.cer -CertStoreLocation Cert:\LocalMachine\Root
           try{
-            foreach($f in 'vkbase_kmd.sys','vkbdiag.exe','vkbase_umd11.dll','vkbase.cat'){
+            foreach($f in 'vkbase_kmd.sys','vkbdiag.exe','vkbase_d3d11.dll','vulkan_panfrost.dll','vkcube.exe','vkbase.cat'){
               $s=Get-AuthenticodeSignature $f
               if($s.Status -ne 'Valid' -or $s.SignerCertificate.Thumbprint -ne $c.Thumbprint){throw "$f $($s.Status)"}
               if($f -like '*.cat'){continue}
               $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path)
               if([BitConverter]::ToUInt16($b,[BitConverter]::ToInt32($b,60)+4) -ne 0xaa64){throw $f}
             }
+            foreach($dll in 'vulkan_panfrost.dll','vkbase_d3d11.dll'){
+              $module=[System.Runtime.InteropServices.NativeLibrary]::Load((Resolve-Path $dll).Path)
+              try{
+                $exports=if($dll -eq 'vulkan_panfrost.dll'){'vk_icdGetInstanceProcAddr'}else{'OpenAdapter10','OpenAdapter10_2'}
+                foreach($symbol in $exports){
+                  [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($module,$symbol)
+                }
+              }finally{[System.Runtime.InteropServices.NativeLibrary]::Free($module)}
+            }
             ./vkbdiag.exe --self-test
             if($LASTEXITCODE){throw 'ABI'}
-            ./vkbdiag.exe --umd11-smoke
-            if($LASTEXITCODE){throw 'UMD smoke'}
+            $inf=Get-Content vkbase.inf -Raw
+            foreach($key in 'VulkanDriverName','UserModeDriverName'){
+              if($inf -notmatch "HKR,,$key,"){throw $key}
+            }
+            if($inf -match 'OpenGLDriverName|vkbase_umd11' -or (Test-Path vkbase_umd11.dll)){throw 'Unexpected Step 1 payload'}
+            $icd=Get-Content panfrost_icd.aarch64.json -Raw | ConvertFrom-Json
+            if($icd.ICD.library_path -ne '.\vulkan_panfrost.dll'){throw 'ICD manifest'}
           }finally{Remove-Item "Cert:\LocalMachine\Root\$($c.Thumbprint)" -ErrorAction SilentlyContinue}
-  build-full-package:
+  build-step1-package:
     runs-on: windows-2025
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: KhronosGroup/Vulkan-Tools
+          ref: 06ae73a3dc3a03466817d8370355203dac7b79b1
+          path: Vulkan-Tools
+      - uses: actions/checkout@v6
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 2cd90f9d20df57eac214c148f3aed885372ddcfe
+          path: Vulkan-Headers
       - name: Fetch matching Mesa ARM64 artifacts
         env:
           GH_TOKEN: ${{ secrets.MESA_ACTIONS_TOKEN || github.token }}
           MESA_RUN: ${{ inputs.mesa_run_id }}
         run: ./ci/fetch-mesa.ps1
-      - name: Validate full INF and test-sign package
+      - name: Validate Step 1 INF and test-sign package
         run: |
-          ./ci/build.ps1 -TestSign -D3dUmdPath mesa/panvk/vkbase_d3d11.dll -PanvkDir mesa/panvk -WglDir mesa/panfrost-wgl
-          Rename-Item dist/vkbase-wddm-arm64-release.zip vkbase-wddm-arm64-full.zip
+          ./ci/build.ps1 -TestSign -D3dUmdPath mesa/panvk/vkbase_d3d11.dll -PanvkDir mesa/panvk -WithCube
+          Rename-Item dist/vkbase-wddm-arm64-release.zip vkbase-wddm-arm64-step1.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: vkbase-wddm-arm64-full
-          path: dist/vkbase-wddm-arm64-full.zip
+          name: vkbase-wddm-arm64-step1
+          path: dist/vkbase-wddm-arm64-step1.zip
           if-no-files-found: error

@@ -7,8 +7,6 @@
 #include "../../include/vkb_abi.h"
 #include "phase2.h"
 #include "panvk_test.h"
-#include "umd_live.h"
-#include "../../tests/umd_smoke.h"
 static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
  char* end=nullptr;
  unsigned long v=strtoul(s,&end,10);
@@ -55,18 +53,17 @@ int main(int argc,char** argv){
  if(argc==3&&!strcmp(argv[1],"--vk-wsi-test"))return panvk::wsiTest(argv[2]);
  if(argc==2&&!strcmp(argv[1],"--d3d11-probe"))return runtime_probe::run();
  if(argc==3&&!strcmp(argv[1],"--panvk-test"))return panvk::run(argv[2]);
- if(argc==2&&!strcmp(argv[1],"--umd11-smoke"))return smoke::run();
  if(argc==2&&!strcmp(argv[1],"--self-test")){
   if(!Golden())return 1;
   puts("{\"abi\":1,\"passed\":true}");return 0;
  }
  Packet p{};p.h.size=sizeof p;p.h.major=1;
  bool child=(argc==4||(argc==5&&!strcmp(argv[4],"surface")))&&!strcmp(argv[1],"--phase2-child");
- bool umdLive=argc==2&&!strcmp(argv[1],"--umd11-live");
+ bool triangle=argc==2&&!strcmp(argv[1],"--vk-triangle");
  bool clockProbe=argc==2&&!strcmp(argv[1],"--clock-probe");
  bool image=argc==2&&!strcmp(argv[1],"--surface-test");
  bool phaseTest=image||(argc==2&&!strcmp(argv[1],"--phase2-test"));
- if(child||umdLive||clockProbe||phaseTest||(argc==2&&!strcmp(argv[1],"--info")))p.h.op=VKB_ESC_QUERY_INFO;
+ if(child||triangle||clockProbe||phaseTest||(argc==2&&!strcmp(argv[1],"--info")))p.h.op=VKB_ESC_QUERY_INFO;
  else if(argc==2&&!strcmp(argv[1],"--arena-probe"))p.h.op=VKB_ESC_PROBE_ARENA;
  else if(argc==3&&!strcmp(argv[1],"--nop-bench")){
   if(!ParseCount(argv[2],100000,&p.count))return 2;
@@ -114,7 +111,11 @@ int main(int argc,char** argv){
      query<0?"QueryAdapterInfo":"Escape",ULONG(status),status<0?0u:p.capset);
    if(matched){
     if(child)rc=phase2::Child(a.hAdapter,argv[2],argv[3],argc==5);
-    else if(umdLive)rc=umd_live::Run(a.hAdapter);
+    else if(triangle){
+     uint64_t luid=0;
+     memcpy(&luid,&a.AdapterLuid,sizeof luid);
+     rc=panvk::wsiTest(nullptr,&luid);
+    }
     else if(clockProbe)rc=ClockProbe(a.hAdapter);
     else if(phaseTest)rc=phase2::Run(a.hAdapter,image);else{
     printf("{\"luid\":\"%08lx%08lx\",\"subsys\":\"%04x:%04x\",\"display\":[%u,%u],\"bar\":[%" PRIu64 ",%" PRIu64 ",%" PRIu64 "],\"queues\":[%u,%u],\"gpu_id\":%u,\"caps\":%u,\"capset\":%u,\"props_bytes\":%u,\"completed\":%u,\"scanout_res\":%u,\"active_primary\":%u,\"scanout_va\":\"0x%" PRIx64 "\"}\n",

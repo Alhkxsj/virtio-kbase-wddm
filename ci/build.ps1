@@ -1,4 +1,4 @@
-param([ValidateSet('ARM64')]$Arch='ARM64',[ValidateSet('Release','Debug')]$Config='Release',[switch]$TestSign,[switch]$Analyze,[string]$D3dUmdPath,[string]$PanvkDir,[string]$WglDir)
+param([ValidateSet('ARM64')]$Arch='ARM64',[ValidateSet('Release','Debug')]$Config='Release',[switch]$TestSign,[switch]$Analyze,[string]$D3dUmdPath,[string]$PanvkDir,[string]$WglDir,[switch]$WithCube)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 foreach($argName in "D3dUmdPath","PanvkDir","WglDir"){
@@ -45,14 +45,12 @@ $src=(Get-ChildItem "$root/kmd/*.cpp").FullName
 cl /nologo /c /kernel /Oi /std:c++17 @warnings $opt /GS /GR- /Zl /D_ARM64_ /DARM64 /D_WIN64 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000008 "/I$km" "/I$km/crt" "/I$inc" "/I$km/../shared" @src
 link /nologo /driver /subsystem:native /machine:arm64 /entry:GsDriverEntry /nodefaultlib /out:vkbase_kmd.sys "/libpath:$lib" *.obj ntoskrnl.lib hal.lib displib.lib BufferOverflowFastFailK.lib arm64rt.lib libcntpr.lib
 $ddi=@("/I$km/../um","/I$km/../shared")
-cl /nologo /std:c++17 /EHsc /MT /LD @warnings $opt @ddi "$root/umd11/driver.cpp" /link "/def:$root/umd11/vkbase.def" /out:vkbase_umd11.dll /implib:../vkbase_umd11.lib
-$headers=dumpbin /headers vkbase_umd11.dll
-if(!($headers -match 'AA64 machine')){throw 'Not ARM64'}
-$exports=dumpbin /exports vkbase_umd11.dll
-$exports | Out-Host
-$names=@($exports | Where-Object {$_ -match '^\s*\d+\s+[0-9a-f]+\s+[0-9a-f]{8}\s+\S+'} | ForEach-Object {($_.Trim() -split '\s+')[3]})
-if(($names -join ',') -cne 'OpenAdapter10,OpenAdapter10_2'){throw 'UMD exports'}
 cl /nologo /std:c++17 /EHsc @warnings /MT $opt @ddi "$root/tools/vkbdiag/main.cpp" /Fe:vkbdiag.exe gdi32.lib advapi32.lib
+if($WithCube){
+ $cube="$root/Vulkan-Tools/cube"
+ cl /nologo /std:c11 /MT /O2 /DNDEBUG /DVK_USE_PLATFORM_WIN32_KHR /DWIN32_LEAN_AND_MEAN /DNOMINMAX "/I$root/Vulkan-Headers/include" "/I$cube" "$cube/cube.c" /Fe:vkcube.exe user32.lib gdi32.lib shell32.lib
+ Copy-Item "$root/Vulkan-Tools/LICENSE.txt" vkcube-LICENSE.txt
+}
 Remove-Item *.obj
 Copy-Item "$root/package/vkbase.inf","$root/package/install-test.ps1" .
 . "$root/ci/graphics.ps1"
@@ -78,7 +76,7 @@ try {
  }
  SignFile vkbase_kmd.sys
  SignFile vkbdiag.exe
- SignFile vkbase_umd11.dll
+ if($WithCube){SignFile vkcube.exe}
  foreach($file in $extra){if($file -like "*.dll"){SignFile $file}}
  & $cat "/driver:$dir" /os:10_CO_ARM64
  SignFile vkbase.cat
@@ -86,7 +84,8 @@ try {
  Remove-Item "Cert:\LocalMachine\Root\$($c.Thumbprint)" -ErrorAction SilentlyContinue
  Remove-Item "Cert:\CurrentUser\My\$($c.Thumbprint)" -DeleteKey
 }
-$files='vkbase_umd11.dll','vkbase_kmd.sys','vkbase.inf','vkbase.cat','vkbase.cer','vkbdiag.exe','install-test.ps1'
+$files='vkbase_kmd.sys','vkbase.inf','vkbase.cat','vkbase.cer','vkbdiag.exe','install-test.ps1'
+if($WithCube){$files+='vkcube.exe','vkcube-LICENSE.txt'}
 $files+=$extra
 $files | ForEach-Object {"$((Get-FileHash $_).Hash)  $_"}|Set-Content SHA256SUMS.txt -Encoding ascii
 Compress-Archive -Path ($files+'SHA256SUMS.txt') -DestinationPath "$root/dist/vkbase-wddm-arm64-$($Config.ToLower()).zip" -Force

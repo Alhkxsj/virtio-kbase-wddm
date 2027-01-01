@@ -38,7 +38,8 @@ struct Probe {
  void check(VkResult r){if(r)throw Failure{step,r};}
 #define VK(n) fn<PFN_vk##n>("vk" #n)
 #define OWN(n,x) do{auto destroy=VK(Destroy##n);cleanup.emplace_back([this,destroy,x]{destroy(device,x,nullptr);});}while(0)
- void init(bool wsi=false){
+ uint32_t gpuIndex=0;
+ void init(bool wsi=false, const uint64_t* requiredLuid=nullptr){
   uint32_t api=0;check(VK(EnumerateInstanceVersion)(&api));
   if(api<api14)throw Failure{"instance-version",-9};
   VkApplicationInfo app{};app.pApplicationName="vkbdiag";app.apiVersion=api14;
@@ -51,11 +52,33 @@ struct Probe {
   if(!count)throw Failure{"no-device",-3};
   std::vector<VkPhysicalDevice> list(count);
   check(VK(EnumeratePhysicalDevices)(instance,&count,list.data()));
-  for(auto physical:list){
+  for(gpuIndex=0;gpuIndex<count;gpuIndex++){
+   auto physical=list[gpuIndex];
    VkPhysicalDeviceProperties p{};VK(GetPhysicalDeviceProperties)(physical,&p);
    props=p;
-   if(p.vendorID==0x13b5){gpu=physical;break;}
+   if(p.vendorID!=0x13b5)continue;
+   if(requiredLuid){
+    struct DeviceId {
+     uint32_t type;
+     void* next;
+     uint8_t deviceUUID[16],driverUUID[16];
+     uint64_t luid;
+     uint32_t nodeMask,valid;
+    } id{};
+    id.type=1000071004;
+    struct Properties2 {
+     uint32_t type;
+     void* next;
+     VkPhysicalDeviceProperties properties;
+    } properties{1000059001,&id,{}};
+    static_assert(sizeof(DeviceId)==64 && sizeof(Properties2)==840);
+    fn<void(*)(VkPhysicalDevice,Properties2*)>("vkGetPhysicalDeviceProperties2")(physical,&properties);
+    if(!id.valid||id.luid!=*requiredLuid||id.nodeMask!=1||!strstr(p.deviceName,"G925"))continue;
+   }
+   gpu=physical;
+   break;
   }
+  if(!gpu&&requiredLuid)throw Failure{"G925-LUID-nodeMask",-3};
   if(!gpu||props.apiVersion<api14)throw Failure{"Mali-Vulkan-1.4",-9};
   auto queryFamilies=VK(GetPhysicalDeviceQueueFamilyProperties);
   uint32_t families=0;
@@ -145,7 +168,7 @@ struct Probe {
    fprintf(stderr,"compute[%u]=%u expected=%u\n",i,data[i],i*3+7);throw Failure{"compute-readback",-1};
   }
  }
- VkPipeline drawPipeline(VkRenderPass pass){
+ VkPipeline drawPipeline(VkRenderPass pass,const VkExtent2D* window=nullptr){
   VkPipelineLayoutCreateInfo li{};li.sType=30;
   VkPipelineLayout layout{};
   check(VK(CreatePipelineLayout)(device,&li,nullptr,&layout));OWN(PipelineLayout,layout);
@@ -160,8 +183,14 @@ struct Probe {
   }
   VkPipelineVertexInputStateCreateInfo vertex{};vertex.sType=19;
   VkPipelineInputAssemblyStateCreateInfo assembly{};assembly.sType=20;assembly.topology=3;
-  VkViewport viewport{0,0,64,64,0,1};
+  // The offscreen reference covers the entire 32x32 scissor.
+  VkViewport viewport{0,0,128,128,0,1};
   VkRect2D scissor{{16,16},{32,32}};
+  if(window){
+   const float width=float(window->width),height=float(window->height);
+   viewport={width*.1f,height*.1f,width*.8f,height*.8f,0,1};
+   scissor={{0,0},*window};
+  }
   VkPipelineViewportStateCreateInfo views{};views.sType=22;
   views.viewportCount=views.scissorCount=1;views.pViewports=&viewport;views.pScissors=&scissor;
   VkPipelineRasterizationStateCreateInfo raster{};raster.sType=23;raster.lineWidth=1;
@@ -176,6 +205,29 @@ struct Probe {
   check(VK(CreateGraphicsPipelines)(device,nullptr,1,&ci,nullptr,&pipe));OWN(Pipeline,pipe);
   return pipe;
  }
+ VkRenderPass createPass(VkFormat format,VkImageLayout finalLayout){
+  VkAttachmentDescription attachment{0,format,1,1,0,2,1,0,finalLayout};VkAttachmentReference ref{0,2};
+  VkSubpassDescription sub{};sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
+  VkRenderPassCreateInfo rp{};rp.sType=38;rp.attachmentCount=rp.subpassCount=1;rp.pAttachments=&attachment;rp.pSubpasses=&sub;
+  VkRenderPass pass{};check(VK(CreateRenderPass)(device,&rp,nullptr,&pass));OWN(RenderPass,pass);
+  return pass;
+ }
+ VkFramebuffer framebuffer(VkRenderPass pass,VkImage img,VkFormat format,VkExtent2D extent){
+  VkImageViewCreateInfo vi{};vi.sType=15;vi.image=img;vi.viewType=1;vi.format=format;vi.subresourceRange={1,0,1,0,1};
+  VkImageView view{};check(VK(CreateImageView)(device,&vi,nullptr,&view));OWN(ImageView,view);
+  VkFramebufferCreateInfo fi{};fi.sType=37;fi.renderPass=pass;fi.attachmentCount=fi.layers=1;fi.pAttachments=&view;fi.width=extent.width;fi.height=extent.height;
+  VkFramebuffer fb{};check(VK(CreateFramebuffer)(device,&fi,nullptr,&fb));OWN(Framebuffer,fb);
+  return fb;
+ }
+ void draw(VkCommandBuffer cmd,VkRenderPass pass,VkFramebuffer fb,VkPipeline pipe,VkExtent2D extent){
+  VkClearValue clear{};for(int i=0;i<4;i++)clear.color.float32[i]=float(i+1)*.25f;
+  VkRenderPassBeginInfo info{};info.sType=43;info.renderPass=pass;info.framebuffer=fb;info.renderArea.extent=extent;
+  info.clearValueCount=1;info.pClearValues=&clear;
+  VK(CmdBeginRenderPass)(cmd,&info,0);
+  VK(CmdBindPipeline)(cmd,0,pipe);
+  VK(CmdDraw)(cmd,3,1,0,0);
+  VK(CmdEndRenderPass)(cmd);
+ }
  void render(){
   auto b=buffer(16384,2);memset(b.data,0,16384);
   VkImageCreateInfo ci{};ci.sType=14;ci.imageType=1;ci.format=37;ci.extent={64,64,1};
@@ -183,24 +235,13 @@ struct Probe {
   VkImage img{};check(VK(CreateImage)(device,&ci,nullptr,&img));auto pos=cleanup.size();OWN(Image,img);
   VkMemoryRequirements req{};VK(GetImageMemoryRequirements)(device,img,&req);
   auto m=allocate(req,0,pos);check(VK(BindImageMemory)(device,img,m,0));
-  VkImageViewCreateInfo vi{};vi.sType=15;vi.image=img;vi.viewType=1;vi.format=37;vi.subresourceRange={1,0,1,0,1};
-  VkImageView view{};check(VK(CreateImageView)(device,&vi,nullptr,&view));OWN(ImageView,view);
-  VkAttachmentDescription attachment{0,37,1,1,0,2,1,0,2};VkAttachmentReference ref{0,2};
-  VkSubpassDescription sub{};sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
-  VkRenderPassCreateInfo rp{};rp.sType=38;rp.attachmentCount=rp.subpassCount=1;rp.pAttachments=&attachment;rp.pSubpasses=&sub;
-  VkRenderPass pass{};check(VK(CreateRenderPass)(device,&rp,nullptr,&pass));OWN(RenderPass,pass);
-  VkFramebufferCreateInfo fi{};fi.sType=37;fi.renderPass=pass;fi.attachmentCount=fi.layers=1;fi.pAttachments=&view;fi.width=fi.height=64;
-  VkFramebuffer fb{};check(VK(CreateFramebuffer)(device,&fi,nullptr,&fb));OWN(Framebuffer,fb);
-  VkClearValue clear{};for(int i=0;i<4;i++)clear.color.float32[i]=float(i+1)*.25f;
-  VkRenderPassBeginInfo info{};info.sType=43;info.renderPass=pass;info.framebuffer=fb;info.renderArea.extent={64,64};
-  info.clearValueCount=1;info.pClearValues=&clear;
+  auto pass=createPass(ci.format,2);
+  auto fb=framebuffer(pass,img,ci.format,{64,64});
   auto pipe=drawPipeline(pass);
-  auto cmd=begin();VK(CmdBeginRenderPass)(cmd,&info,0);
-  VK(CmdBindPipeline)(cmd,0,pipe);
-  VK(CmdDraw)(cmd,3,1,0,0);
-  VK(CmdEndRenderPass)(cmd);
+  auto cmd=begin();
+  draw(cmd,pass,fb,pipe,{64,64});
   VkImageMemoryBarrier barrier{};barrier.sType=45;barrier.srcAccessMask=0x100;barrier.dstAccessMask=0x800;
-  barrier.oldLayout=2;barrier.newLayout=6;barrier.image=img;barrier.subresourceRange=vi.subresourceRange;
+  barrier.oldLayout=2;barrier.newLayout=6;barrier.image=img;barrier.subresourceRange={1,0,1,0,1};
   barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=UINT32_MAX;
   VK(CmdPipelineBarrier)(cmd,0x400,0x1000,0,0,nullptr,0,nullptr,1,&barrier);
   VkBufferImageCopy copy{};copy.imageSubresource={1,0,0,1};copy.imageExtent=ci.extent;
