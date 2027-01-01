@@ -88,11 +88,6 @@ bool DestroyDmaHeapScanout(Adapter*a,VkbAlloc* al){
  al->resId=0;al->hostBoId=0;al->gpuVa=0;
  return ok;
 }
-bool FlushScanout(Adapter*a,u32 resId,u32 x,u32 y,u32 w,u32 h){
- if(!a->online||a->fault||!resId||!w||!h)return false;
- ResourceFlush rf{{0x104,0,0,0},{x,y,w,h},resId,0};
- return Transfer(a,&rf,sizeof rf,0x1100);
-}
 static bool ApplyScanoutRaw(Adapter*a,u32 resId,u32 w,u32 h,u32 stride,u32 fmt,bool visible){
  if(!a->online||a->fault)return false;
  SetScanoutBlob ss{};
@@ -107,8 +102,9 @@ static bool ApplyScanoutRaw(Adapter*a,u32 resId,u32 w,u32 h,u32 stride,u32 fmt,b
  ss.format=fmt;
  ss.strides[0]=stride;
  ss.offsets[0]=0;
- if(!Transfer(a,&ss,sizeof ss,0x1100))return false;
- return FlushScanout(a,resId,0,0,w,h);
+ // All primaries are dma-heap blobs. Kbase SET_SCANOUT_BLOB attaches the
+ // producer fence and signals AGL even when reselecting the same buffer.
+ return Transfer(a,&ss,sizeof ss,0x1100);
 }
 bool EnsureScanout(Adapter*a,VkbAlloc* al){
  if(!a||!a->online||a->fault||!al||!al->primary||!al->dxgiFormat)return false;

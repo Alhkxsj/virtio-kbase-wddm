@@ -117,7 +117,6 @@ bool CreateDmaHeapScanout(Adapter*,VkbAlloc*);
 bool DestroyDmaHeapScanout(Adapter*,VkbAlloc*);
 bool EnsureScanout(Adapter*,VkbAlloc*);
 bool ApplyScanout(Adapter*,const VkbAlloc*,bool visible);
-bool FlushScanout(Adapter*,u32 resId,u32 x,u32 y,u32 w,u32 h);
 bool SetScanoutVisibility(Adapter*,bool visible);
 bool RunScanoutTest(Adapter*,u32 count,u32* completed,u64* lastVa,u32* lastRes);
 bool SyncCursorVisibility(Adapter*,bool);
