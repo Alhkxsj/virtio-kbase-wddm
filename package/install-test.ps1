@@ -34,6 +34,12 @@ foreach($row in Get-Content vkbase.inf){
  if($t -match '^\[(.+)\]$'){$inFiles=($Matches[1] -eq 'SourceDisksFiles');continue}
  if($inFiles -and $t -match '^([a-z0-9_.-]+)=1$' -and !$verified[$Matches[1]]){throw "Missing checksum: $t"}
 }
+if($verified['panfrost_icd.aarch64.json']){
+ & .\vkbdiag.exe --check-loader
+ if($LASTEXITCODE){
+  Write-Warning 'Install the Windows ARM64 Vulkan 1.4 runtime from https://vulkan.lunarg.com/sdk/home before running --vk-triangle or vkcube. Driver staging and direct --panvk-test can proceed.'
+ }
+}
 # Never detach an active display driver during first-boot provisioning.
 if($StageOnly){
  $gpu=Get-CimInstance Win32_PnPEntity -Filter 'Present = TRUE' -ErrorAction Stop |

@@ -102,6 +102,8 @@ jobs:
         run: ./ci/fetch-mesa.ps1
       - name: Validate Step 1 INF and test-sign package
         run: |
+          git -C Vulkan-Tools apply ../ci/vkcube-win32.patch
+          if($LASTEXITCODE){throw 'Cannot apply the Win32 cube fixes'}
           ./ci/build.ps1 -TestSign -D3dUmdPath mesa/panvk/vkbase_d3d11.dll -PanvkDir mesa/panvk -WithCube
           Rename-Item dist/vkbase-wddm-arm64-release.zip vkbase-wddm-arm64-step1.zip
       - uses: actions/upload-artifact@v7

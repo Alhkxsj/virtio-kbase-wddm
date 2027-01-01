@@ -19,6 +19,21 @@ static bool ParseCount(const char* s,uint32_t maxVal,uint32_t* out){
 #include "d3d11_stress.h"
 #include "d2d_soak.h"
 #include "wsi_test.h"
+static int CheckVulkanLoader(){
+ HMODULE loader=LoadLibraryExW(L"vulkan-1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+ if(!loader){
+  printf("Cannot load System32\\vulkan-1.dll from ARM64 (Win32 %lu)\n",GetLastError());
+  return 9;
+ }
+ auto get=runtime_probe::entry<panvk::Gipa>(loader,"vkGetInstanceProcAddr");
+ auto enumerate=runtime_probe::entry<panvk::PFN_vkEnumerateInstanceVersion>(loader,"vkEnumerateInstanceVersion");
+ uint32_t version=0;
+ const bool ok=get&&enumerate&&enumerate(&version)==0&&version>=panvk::api14;
+ printf("System32 Vulkan loader %u.%u.%u, ARM64 Step 1 %s\n",
+        version>>22,(version>>12)&1023u,version&4095u,ok?"ready":"requires Vulkan 1.4");
+ FreeLibrary(loader);
+ return ok?0:9;
+}
 static int ClockProbe(D3DKMT_HANDLE adapter){
  D3DKMT_QUERYCLOCKCALIBRATION c1{};
  c1.hAdapter=adapter;
@@ -46,6 +61,7 @@ static int ClockProbe(D3DKMT_HANDLE adapter){
  return ok?0:6;
 }
 int main(int argc,char** argv){
+ if(argc==2&&!strcmp(argv[1],"--check-loader"))return CheckVulkanLoader();
  if(argc==2&&!strcmp(argv[1],"--d3d11-window-test"))return runtime_probe::windowTest();
  if(argc==2&&!strcmp(argv[1],"--d3d11-stress-test"))return runtime_probe::stressTest();
  if(argc==2&&!strcmp(argv[1],"--d2d-test"))return runtime_probe::d2dTest();
